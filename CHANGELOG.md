@@ -2,6 +2,15 @@
 
 All notable changes to **WapPress** are documented in this file.
 
+## [v0.1.3] - 2026-11-26
+
+### Added
+- **GitHub Release Auto-Updater (`WapPress_Updater`):** Native WordPress plugin update integration powered by GitHub Releases (`lukmanbagus/wappress`), including 6-hour transient caching, automatic `wappress-[version].zip` asset selection, "View version details" changelog modal, safe source directory renaming, and a 1-click **Check for updates** link on the Plugins page.
+- **Persistent Deployment History:** Dashboard terminal now automatically loads the latest deployment logs on page open.
+
+### Fixed
+- **504 Gateway Timeout Resilience during Deployment:** Added `ignore_user_abort(true)`, `@set_time_limit(0)`, and server-side deployment state tracking (`wappress_deploy_state`). When a reverse proxy (Nginx/Cloudflare) times out a long-running deploy request (`504/502/524`), the Dashboard terminal now continues monitoring background logs until deployment completes instead of reporting a false failure.
+
 ## [v0.1.0] - 2026-11-26
 
 Initial public release of **WapPress** — 100% Pro unlocked, zero license keys, native Cloudflare Workers Static Assets deployment, and Serverless Static Form Handler.

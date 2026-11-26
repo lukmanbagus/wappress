@@ -102,6 +102,7 @@ jQuery(document).ready(function($) {
     var deployLogsPollTimer = null;
     var deployLastLogIndex = 0;
     var deployLogsPollInFlight = false;
+    var activeDeployContext = null;
 
     function updateProgress(step) {
         var progress = ((step - 1) / totalSteps) * 100;
@@ -417,6 +418,49 @@ jQuery(document).ready(function($) {
         $btn.addClass('disabled').prop('disabled', true);
 
         $('#wappress-deploy-status').fadeIn();
+        function resetDeployButton($targetBtn) {
+            if (!$targetBtn || !$targetBtn.length) return;
+            $targetBtn.prop('disabled', false).removeClass('disabled');
+            if ($targetBtn.is('input')) {
+                $targetBtn.val($targetBtn.data('original-label') || 'Push to Live');
+            } else {
+                var $lbl = $targetBtn.find('#wappress-deploy-label');
+                if ($lbl.length) {
+                    $lbl.text($targetBtn.data('original-label') || 'Push to Live');
+                } else {
+                    $targetBtn.text($targetBtn.data('original-label') || 'Push to Live');
+                }
+            }
+        }
+
+        function finishDeployUi(isSuccess, detailMessage) {
+            var successMsg = exportMode === 'static_only' ? 'Generate completed successfully!' : 'Deployment completed successfully!';
+            var successStatus = exportMode === 'static_only' ? 'Generate completed successfully!' : 'Deploy completed successfully!';
+            var failMsg = exportMode === 'static_only' ? 'Generate failed: ' : 'Deployment failed: ';
+            var failStatus = exportMode === 'static_only' ? 'Generate failed. Please check logs.' : 'Deploy failed. Please check logs.';
+
+            if (isSuccess) {
+                appendTerminalOutput('success', '✓ ' + successMsg);
+                $('#wappress-status-icon').text('✅');
+                $('#wappress-status-text').text(successStatus);
+            } else {
+                appendTerminalOutput('error', '✗ ' + failMsg + (detailMessage || 'Unknown error'));
+                $('#wappress-status-icon').text('❌');
+                $('#wappress-status-text').text(failStatus);
+            }
+
+            resetDeployButton($btn);
+            activeDeployContext = null;
+            maybeShowTerminalCloseButton();
+        }
+
+        activeDeployContext = {
+            exportMode: exportMode,
+            bgMonitoring: false,
+            finish: finishDeployUi
+        };
+
+        $('#wappress-status-icon').text('⏳');
         $('#wappress-status-text').text('Exporting static files...');
 
         openTerminal();
@@ -430,68 +474,24 @@ jQuery(document).ready(function($) {
             data: $form.serialize() + '&action=wappress_stream_deploy&nonce=' + encodeURIComponent(wappressAjax.nonce),
             success: function(response) {
                 stopDeployLogsPolling(true);
-                var successMsg = exportMode === 'static_only' ? 'Generate completed successfully!' : 'Deployment completed successfully!';
-                var successStatus = exportMode === 'static_only' ? 'Generate completed successfully!' : 'Deploy completed successfully!';
-                var failMsg = exportMode === 'static_only' ? 'Generate failed: ' : 'Deployment failed: ';
-                var failStatus = exportMode === 'static_only' ? 'Generate failed. Please check logs.' : 'Deploy failed. Please check logs.';
-
-                if (response.success) {
-                    appendTerminalOutput('success', '✓ ' + successMsg);
-                    $('#wappress-status-icon').text('✅');
-                    $('#wappress-status-text').text(successStatus);
-                    
-                    // Reset the button state so it can be clicked again
-                    $btn.prop('disabled', false).removeClass('disabled');
-                    if ($btn.is('input')) {
-                        $btn.val($btn.data('original-label') || 'Push to Live');
-                    } else {
-                        var $lbl = $btn.find('#wappress-deploy-label');
-                        if ($lbl.length) {
-                            $lbl.text($btn.data('original-label') || 'Push to Live');
-                        } else {
-                            $btn.text($btn.data('original-label') || 'Push to Live');
-                        }
-                    }
-
-                    maybeShowTerminalCloseButton();
+                if (response && response.success) {
+                    finishDeployUi(true);
                 } else {
-                    appendTerminalOutput('error', '✗ ' + failMsg + (response.data.message || 'Unknown error'));
-                    $('#wappress-status-icon').text('❌');
-                    $('#wappress-status-text').text(failStatus);
-                    $btn.prop('disabled', false).removeClass('disabled');
-                    if ($btn.is('input')) {
-                        $btn.val($btn.data('original-label') || 'Push to Live');
-                    } else {
-                        var $lbl2 = $btn.find('#wappress-deploy-label');
-                        if ($lbl2.length) {
-                            $lbl2.text($btn.data('original-label') || 'Push to Live');
-                        } else {
-                            $btn.text($btn.data('original-label') || 'Push to Live');
-                        }
-                    }
-                    maybeShowTerminalCloseButton();
+                    finishDeployUi(false, (response && response.data && response.data.message) ? response.data.message : 'Unknown error');
                 }
             },
             error: function(xhr, status, error) {
-                stopDeployLogsPolling(true);
-                var failMsg = exportMode === 'static_only' ? 'Generate failed: ' : 'Deployment failed: ';
-                var failStatus = exportMode === 'static_only' ? 'Generate failed. Please check logs.' : 'Deploy failed. Please check logs.';
-
-                appendTerminalOutput('error', '✗ Network error: ' + error);
-                $('#wappress-status-icon').text('❌');
-                $('#wappress-status-text').text(failStatus);
-                $btn.prop('disabled', false).removeClass('disabled');
-                if ($btn.is('input')) {
-                    $btn.val($btn.data('original-label') || 'Push to Live');
-                } else {
-                    var $lbl3 = $btn.find('#wappress-deploy-label');
-                    if ($lbl3.length) {
-                        $lbl3.text($btn.data('original-label') || 'Push to Live');
-                    } else {
-                        $btn.text($btn.data('original-label') || 'Push to Live');
-                    }
+                // Reverse proxies (Nginx/Cloudflare) often return 504/502/524 while PHP continues deploying in the background.
+                var isGatewayTimeout = xhr && (xhr.status === 504 || xhr.status === 502 || xhr.status === 524 || xhr.status === 0 || status === 'timeout');
+                if (isGatewayTimeout && activeDeployContext) {
+                    activeDeployContext.bgMonitoring = true;
+                    appendTerminalOutput('warning', 'HTTP ' + (xhr.status || 'timeout') + ' (' + (error || status) + ') — deployment is still running in the background. Monitoring logs...');
+                    $('#wappress-status-text').text('Running in background (monitoring logs)...');
+                    return;
                 }
-                maybeShowTerminalCloseButton();
+
+                stopDeployLogsPolling(true);
+                finishDeployUi(false, 'Network error: ' + (error || status || 'Unknown error'));
             }
         });
     });
@@ -570,15 +570,24 @@ jQuery(document).ready(function($) {
                 }
 
                 var newLogs = logs.slice(deployLastLogIndex);
-                if (newLogs.length === 0) {
-                    return;
+                if (newLogs.length > 0) {
+                    newLogs.forEach(function(log) {
+                        appendTerminalLog(log);
+                    });
+                    deployLastLogIndex = logs.length;
                 }
 
-                newLogs.forEach(function(log) {
-                    appendTerminalLog(log);
-                });
-
-                deployLastLogIndex = logs.length;
+                // If HTTP request hit 504 Gateway Timeout, detect completion/failure via server deploy state.
+                var state = response.data.state || null;
+                if (activeDeployContext && activeDeployContext.bgMonitoring && state && state.status) {
+                    if (state.status === 'completed') {
+                        stopDeployLogsPolling(false);
+                        activeDeployContext.finish(true);
+                    } else if (state.status === 'failed') {
+                        stopDeployLogsPolling(false);
+                        activeDeployContext.finish(false, state.message || 'Deployment failed');
+                    }
+                }
             },
             complete: function() {
                 deployLogsPollInFlight = false;
@@ -1041,6 +1050,27 @@ jQuery(document).ready(function($) {
 
     window.closeTerminal = closeTerminal;
     window.openTerminal = openTerminal;
+
+    // Load last deployment logs on Dashboard open (if any exist).
+    if ($('#wappress-dashboard-root').length && $('#wappress-terminal-output').length) {
+        $.ajax({
+            url: wappressAjax.ajaxurl,
+            type: 'POST',
+            data: {
+                action: 'wappress_get_deploy_logs',
+                nonce: wappressAjax.nonce
+            },
+            success: function(response) {
+                if (response && response.success && response.data && Array.isArray(response.data.logs) && response.data.logs.length > 0) {
+                    $('#wappress-terminal-output').empty();
+                    response.data.logs.forEach(function(log) {
+                        appendTerminalLog(log);
+                    });
+                    deployLastLogIndex = response.data.logs.length;
+                }
+            }
+        });
+    }
 
     initializeWizard();
 });

@@ -14,6 +14,7 @@ if (!isset($wp_filesystem)) {
 // Clear scheduled hooks & transients.
 wp_clear_scheduled_hook('wappress_verify_license_event');
 delete_transient('wappress_auto_deploy_lock');
+delete_transient('wappress_github_latest_release');
 
 $wappress_custom_export_dir = (string) get_option('wappress_export_dir', '');
 
@@ -32,6 +33,7 @@ $wappress_options = [
     'wappress_auto_deploy',
     'wappress_auto_deploy_enabled',
     'wappress_deploy_logs',
+    'wappress_deploy_state',
     'wappress_export_dir',
     'wappress_not_found_target_type',
     'wappress_not_found_target_page_id',

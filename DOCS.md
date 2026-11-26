@@ -5,7 +5,7 @@
 - **Plugin Name:** WapPress
 - **Main File:** `wappress.php`
 - **Description:** Export WordPress pages as static HTML and deploy directly to Cloudflare Workers Static Assets with an automated setup wizard.
-- **Version:** 0.1.0
+- **Version:** 0.1.3
 - **Author:** Lukman Bagus
 - **Author URI:** https://lukmanbagus.com
 - **License:** GPL v2
@@ -25,6 +25,7 @@ WapPress is organized into 4 focused classes orchestrated by the `WapPress` sing
 | `includes/class-wappress-optimizer.php` | `WapPress_Optimizer` | All 10 optimization features (Minify HTML, Async CSS, Google Fonts, Defer JS, Cookie Consent, YouTube Lazy Load, CLS, `_headers`, Custom Asset Paths, External Asset Cache) |
 | `includes/class-wappress-forms.php` | `WapPress_Forms` | Static Form Handler: form detection/interception, Honeypot & Turnstile injection, Cloudflare Worker `POST /_wappress/form` script & `secret_text` bindings, and provider test email |
 | `includes/class-wappress-admin.php` | `WapPress_Admin` | Admin menus, Settings API registration, script/style enqueues, AJAX handlers, Auto Deploy hook |
+| `includes/class-wappress-updater.php` | `WapPress_Updater` | Native WordPress plugin update integration powered by GitHub Releases (`lukmanbagus/wappress`) |
 
 ---
 
@@ -32,7 +33,7 @@ WapPress is organized into 4 focused classes orchestrated by the `WapPress` sing
 
 | Constant | Value |
 |---|---|
-| `WAPPRESS_VERSION` | `'0.1.0'` |
+| `WAPPRESS_VERSION` | `'0.1.3'` |
 | `WAPPRESS_PLUGIN_FILE` | `__FILE__` |
 | `WAPPRESS_PLUGIN_DIR` | `plugin_dir_path(__FILE__)` |
 | `WAPPRESS_PLUGIN_URL` | `plugin_dir_url(__FILE__)` |

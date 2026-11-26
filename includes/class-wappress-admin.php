@@ -369,8 +369,27 @@ class WapPress_Admin {
         $export_mode = isset($_POST['wappress_export_mode']) ? sanitize_text_field(wp_unslash($_POST['wappress_export_mode'])) : 'full';
         $static_only = ($export_mode === 'static_only');
 
+        // Keep PHP running even if Nginx/proxy hits a 504 Gateway Timeout before deploy finishes.
+        if (function_exists('ignore_user_abort')) {
+            @ignore_user_abort(true);
+        }
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(0);
+        }
+
+        $set_state = function ($status, $message = '') use ($export_mode) {
+            update_option('wappress_deploy_state', [
+                'status'     => (string) $status,
+                'mode'       => $export_mode,
+                'message'    => (string) $message,
+                'updated_at' => time(),
+            ], false);
+        };
+
         try {
             $this->plugin->clear_deploy_logs();
+            $set_state('running', $static_only ? 'Exporting static files...' : 'Deploying to Cloudflare Workers...');
+
             $this->plugin->add_deploy_log(
                 'info',
                 $static_only ? 'Starting static export (without deploy)...' : 'Starting deployment...'
@@ -387,6 +406,7 @@ class WapPress_Admin {
             if ($static_only) {
                 $this->plugin->add_deploy_log('success', 'Static export completed!');
                 $this->plugin->add_deploy_log('info', 'Files are ready in: ' . basename($export_dir));
+                $set_state('completed', 'Static export completed');
                 wp_send_json_success(['message' => 'Static export completed']);
                 return;
             }
@@ -399,9 +419,11 @@ class WapPress_Admin {
                 $this->plugin->add_deploy_log('info', 'URL: ' . $live_url);
             }
 
+            $set_state('completed', 'Deployment completed');
             wp_send_json_success(['message' => 'Deployment completed']);
         } catch (Exception $e) {
             $this->plugin->add_deploy_log('error', 'Error: ' . $e->getMessage());
+            $set_state('failed', $e->getMessage());
             wp_send_json_error(['message' => $e->getMessage()]);
         }
     }
@@ -412,8 +434,13 @@ class WapPress_Admin {
         }
         check_ajax_referer('wappress_nonce', 'nonce', true);
 
-        $logs = get_option('wappress_deploy_logs', []);
-        wp_send_json_success(['logs' => is_array($logs) ? $logs : []]);
+        $logs  = get_option('wappress_deploy_logs', []);
+        $state = get_option('wappress_deploy_state', ['status' => 'idle', 'message' => '', 'updated_at' => 0]);
+
+        wp_send_json_success([
+            'logs'  => is_array($logs) ? $logs : [],
+            'state' => is_array($state) ? $state : ['status' => 'idle', 'message' => '', 'updated_at' => 0],
+        ]);
     }
 
     public function ajax_get_cloudflare_projects() {

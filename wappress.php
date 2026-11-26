@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WapPress
  * Description: Export WordPress pages as static HTML and deploy directly to Cloudflare Workers Static Assets with an automated setup wizard.
- * Version: 0.1.0
+ * Version: 0.1.3
  * Author: Lukman Bagus
  * Author URI: https://lukmanbagus.com
  * License: GPL v2
@@ -11,7 +11,7 @@
 
 defined('ABSPATH') || exit;
 
-define('WAPPRESS_VERSION', '0.1.0');
+define('WAPPRESS_VERSION', '0.1.3');
 define('WAPPRESS_PLUGIN_FILE', __FILE__);
 define('WAPPRESS_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('WAPPRESS_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -22,6 +22,7 @@ require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-forms.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-cloudflare.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-exporter.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-admin.php';
+require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-updater.php';
 
 /**
  * Render shared plugin header template.
@@ -82,6 +83,9 @@ class WapPress {
     /** @var WapPress_Admin */
     private $admin;
 
+    /** @var WapPress_Updater */
+    private $updater;
+
     /**
      * Get singleton instance.
      *
@@ -104,6 +108,7 @@ class WapPress {
         $this->cloudflare = new WapPress_Cloudflare(WAPPRESS_PLUGIN_DIR, $log_callback, $this->forms);
         $this->exporter   = new WapPress_Exporter($this->optimizer, $this->cloudflare, $log_callback, $this->forms);
         $this->admin      = new WapPress_Admin($this);
+        $this->updater    = new WapPress_Updater(WAPPRESS_PLUGIN_FILE, WAPPRESS_VERSION);
     }
 
     /**
