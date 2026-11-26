@@ -1,0 +1,33 @@
+# WordPress
+wp-config.php
+wp-content/advanced-cache.php
+wp-content/backup-db/
+wp-content/backups/
+wp-content/blogs.dir/
+wp-content/cache/
+wp-content/upgrade/
+wp-content/uploads/backups/
+wp-content/uploads/cache/
+wp-content/w3tc-config/
+wp-content/wp-cache-config.php
+
+# Development
+.DS_Store
+.vscode/
+.idea/
+*.log
+copy.sh
+bundling-script.sh
+src/
+tailwind.config.js
+.claude/settings.json
+
+# Node modules (if any)
+node_modules/
+
+# Export directory (optional - ignore if you don't want to commit exports)
+wp-content/uploads/static-export/
+
+# Environment files
+.env
+.env.local
