@@ -92,6 +92,11 @@ class WapPress_Forms {
             $form->setAttribute('action', '/_wappress/form');
             $form->setAttribute('method', 'post');
 
+            $file_inputs = $xpath->query('.//input[@type="file"]', $form);
+            if ($file_inputs && $file_inputs->length > 0) {
+                $form->setAttribute('enctype', 'multipart/form-data');
+            }
+
             // Inject hidden honeypot field for bot protection.
             $existing_hp = $xpath->query('.//input[@name="_wappress_hp"]', $form);
             if (!$existing_hp || $existing_hp->length === 0) {
@@ -312,6 +317,46 @@ class WapPress_Forms {
     public function get_worker_script() {
         return <<<'JS'
 const INTERNAL_FIELD_PREFIXES = ['_wpcf7', '_wpnonce', '_wp_http_referer', '_wappress_', 'cf-turnstile-response', 'elementor_form_nonce', 'wpforms[nonce]'];
+const MAX_ATTACHMENTS = 5;
+const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB per file
+const MAX_TOTAL_FILE_SIZE = 10 * 1024 * 1024; // 10 MB total
+const BLOCKED_EXTENSIONS = new Set([
+  'exe', 'bat', 'cmd', 'com', 'msi', 'scr', 'pif', 'vbs', 'vbe', 'js', 'jse', 'mjs', 'cjs',
+  'wsf', 'wsh', 'ps1', 'sh', 'bash', 'zsh', 'php', 'phtml', 'phar', 'asp', 'aspx', 'jsp',
+  'cgi', 'pl', 'py', 'rb', 'jar', 'dll', 'so', 'dylib', 'app', 'dmg', 'apk', 'iso', 'lnk', 'reg', 'hta'
+]);
+
+class ValidationError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ValidationError';
+  }
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, bytes || 0)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function sanitizeFilename(name) {
+  const base = String(name || 'attachment')
+    .replace(/^.*[/\\]/, '')
+    .replace(/[\x00-\x1f\x7f<>:"|?*]/g, '_')
+    .trim();
+  return (base || 'attachment').slice(0, 150);
+}
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
 
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -389,6 +434,7 @@ function buildEmailBodies(fields, meta) {
 async function parseSubmission(request) {
   const contentType = (request.headers.get('content-type') || '').toLowerCase();
   const entries = [];
+  const attachments = [];
 
   if (contentType.includes('application/json')) {
     const data = await request.json();
@@ -401,23 +447,68 @@ async function parseSubmission(request) {
         }
       }
     }
-    return entries;
+    return { entries, attachments };
   }
 
   const formData = await request.formData();
   const grouped = new Map();
+  let totalFileSize = 0;
+
   for (const [k, v] of formData.entries()) {
-    const val = typeof v === 'string' ? v : (v && v.name ? `[File: ${v.name}]` : '');
+    let val = '';
+
+    if (typeof v === 'string') {
+      val = v;
+    } else if (v && typeof v.arrayBuffer === 'function') {
+      const size = Number(v.size || 0);
+      const rawName = String(v.name || '').trim();
+      if (size === 0 && rawName === '') {
+        continue;
+      }
+
+      const filename = sanitizeFilename(rawName || 'attachment');
+      const extMatch = filename.match(/\.([a-z0-9]+)$/i);
+      const ext = extMatch ? extMatch[1].toLowerCase() : '';
+
+      if (ext && BLOCKED_EXTENSIONS.has(ext)) {
+        throw new ValidationError(`File type .${ext} is not allowed for security reasons.`);
+      }
+      if (attachments.length >= MAX_ATTACHMENTS) {
+        throw new ValidationError(`Too many files attached (maximum ${MAX_ATTACHMENTS} files).`);
+      }
+      if (size > MAX_FILE_SIZE) {
+        throw new ValidationError(`File "${filename}" exceeds the ${formatBytes(MAX_FILE_SIZE)} size limit.`);
+      }
+      if (totalFileSize + size > MAX_TOTAL_FILE_SIZE) {
+        throw new ValidationError(`Total attachment size exceeds the ${formatBytes(MAX_TOTAL_FILE_SIZE)} limit.`);
+      }
+
+      const bytes = await v.arrayBuffer();
+      totalFileSize += bytes.byteLength;
+
+      attachments.push({
+        field: k,
+        filename,
+        contentType: v.type || 'application/octet-stream',
+        size: bytes.byteLength,
+        bytes,
+        base64: arrayBufferToBase64(bytes)
+      });
+
+      val = `${filename} (${formatBytes(bytes.byteLength)})`;
+    }
+
     if (grouped.has(k)) {
       grouped.set(k, grouped.get(k) + ', ' + val);
     } else {
       grouped.set(k, val);
     }
   }
+
   for (const [k, v] of grouped.entries()) {
     entries.push([k, v]);
   }
-  return entries;
+  return { entries, attachments };
 }
 
 async function verifyTurnstile(secret, token, ip) {
@@ -451,6 +542,13 @@ async function sendViaResend(env, payload) {
     text: payload.text
   };
   if (payload.replyTo) body.reply_to = payload.replyTo;
+  if (payload.attachments && payload.attachments.length > 0) {
+    body.attachments = payload.attachments.map((att) => ({
+      filename: att.filename,
+      content: att.base64,
+      content_type: att.contentType
+    }));
+  }
 
   const resp = await fetch('https://api.resend.com/emails', {
     method: 'POST',
@@ -480,6 +578,12 @@ async function sendViaBrevo(env, payload) {
     textContent: payload.text
   };
   if (payload.replyTo) body.replyTo = { email: payload.replyTo };
+  if (payload.attachments && payload.attachments.length > 0) {
+    body.attachment = payload.attachments.map((att) => ({
+      name: att.filename,
+      content: att.base64
+    }));
+  }
 
   const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
@@ -505,23 +609,47 @@ async function sendViaMailgun(env, payload) {
     ? `${env.WAPPRESS_FORM_FROM_NAME} <${env.WAPPRESS_FORM_FROM}>`
     : env.WAPPRESS_FORM_FROM;
 
-  const form = new URLSearchParams();
-  form.set('from', from);
-  form.set('to', env.WAPPRESS_FORM_TO);
-  form.set('subject', payload.subject);
-  form.set('text', payload.text);
-  form.set('html', payload.html);
-  if (payload.replyTo) form.set('h:Reply-To', payload.replyTo);
-
   const auth = btoa(`api:${env.WAPPRESS_FORM_API_KEY}`);
-  const resp = await fetch(`https://${apiHost}/v3/${domain}/messages`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Basic ${auth}`,
-      'Content-Type': 'application/x-www-form-urlencoded'
-    },
-    body: form.toString()
-  });
+  const hasAttachments = payload.attachments && payload.attachments.length > 0;
+  let resp;
+
+  if (hasAttachments) {
+    const form = new FormData();
+    form.append('from', from);
+    form.append('to', env.WAPPRESS_FORM_TO);
+    form.append('subject', payload.subject);
+    form.append('text', payload.text);
+    form.append('html', payload.html);
+    if (payload.replyTo) form.append('h:Reply-To', payload.replyTo);
+    for (const att of payload.attachments) {
+      form.append('attachment', new Blob([att.bytes], { type: att.contentType }), att.filename);
+    }
+
+    resp = await fetch(`https://${apiHost}/v3/${domain}/messages`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Basic ${auth}`
+      },
+      body: form
+    });
+  } else {
+    const form = new URLSearchParams();
+    form.set('from', from);
+    form.set('to', env.WAPPRESS_FORM_TO);
+    form.set('subject', payload.subject);
+    form.set('text', payload.text);
+    form.set('html', payload.html);
+    if (payload.replyTo) form.set('h:Reply-To', payload.replyTo);
+
+    resp = await fetch(`https://${apiHost}/v3/${domain}/messages`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Basic ${auth}`,
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: form.toString()
+    });
+  }
 
   if (!resp.ok) {
     const errText = await resp.text();
@@ -546,7 +674,14 @@ async function sendViaWebhook(env, payload) {
       reply_to: payload.replyTo,
       page_url: payload.pageUrl,
       submitted_at: payload.submittedAt,
-      fields: Object.fromEntries(payload.fields)
+      fields: Object.fromEntries(payload.fields),
+      attachments: (payload.attachments || []).map((att) => ({
+        field: att.field,
+        filename: att.filename,
+        content_type: att.contentType,
+        size: att.size,
+        content_base64: att.base64
+      }))
     })
   });
 
@@ -566,7 +701,7 @@ async function handleFormSubmission(request, env) {
   }
 
   try {
-    const rawEntries = await parseSubmission(request);
+    const { entries: rawEntries, attachments } = await parseSubmission(request);
     if (rawEntries.length > 100) {
       return jsonResponse({ success: false, message: 'Too many form fields.' }, 400);
     }
@@ -589,7 +724,7 @@ async function handleFormSubmission(request, env) {
     }
 
     const fields = rawEntries.filter(([k, v]) => !isInternalField(k) && String(v).trim() !== '');
-    if (fields.length === 0) {
+    if (fields.length === 0 && attachments.length === 0) {
       return jsonResponse({ success: false, message: 'Please fill out the form before submitting.' }, 400);
     }
 
@@ -604,7 +739,7 @@ async function handleFormSubmission(request, env) {
     const replyTo = detectReplyTo(fields);
     const { html, text } = buildEmailBodies(fields, { subject, pageUrl, submittedAt });
 
-    const payload = { subject, replyTo, html, text, pageUrl, submittedAt, fields };
+    const payload = { subject, replyTo, html, text, pageUrl, submittedAt, fields, attachments };
 
     if (provider === 'brevo') {
       await sendViaBrevo(env, payload);
@@ -621,6 +756,12 @@ async function handleFormSubmission(request, env) {
       message: env.WAPPRESS_FORM_SUCCESS_MSG || 'Thank you! Your message has been sent.'
     });
   } catch (err) {
+    if (err instanceof ValidationError) {
+      return jsonResponse({
+        success: false,
+        message: err.message
+      }, 400);
+    }
     return jsonResponse({
       success: false,
       message: 'Failed to send message. Please try again later.'

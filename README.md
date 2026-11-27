@@ -1,61 +1,116 @@
-=== WapPress ===
-Contributors: lukmanbagus
-Tags: static site, cloudflare, cloudflare workers, export, deploy, html
-Requires at least: 5.0
-Tested up to: 6.9
-Stable tag: 0.2.0
-Requires PHP: 7.4
-License: GPLv2 or later
-License URI: https://www.gnu.org/licenses/gpl-2.0.html
+<p align="center">
+  <img src="assets/banner.png" alt="WapPress — WordPress to Cloudflare Workers Static Assets" width="100%" />
+</p>
 
-Export WordPress pages as static HTML and deploy directly to Cloudflare Workers Static Assets with an automated 2-step setup wizard.
+<h1 align="center">WapPress</h1>
 
-== Description ==
+<p align="center">
+  <strong>Export WordPress to ultra-fast static HTML and deploy directly to Cloudflare Workers Static Assets — no GitHub, Node.js, or Wrangler required.</strong>
+</p>
 
-WapPress converts your WordPress site (pages, posts, custom post types, taxonomy archives, sitemaps, `robots.txt`, and static assets) into static HTML files and deploys them directly to **Cloudflare Workers Static Assets** via the Cloudflare REST API — no GitHub, Node.js, or Wrangler required.
+<p align="center">
+  <a href="https://github.com/lukmanbagus/wappress/releases/latest">
+    <img src="https://img.shields.io/github/v/release/lukmanbagus/wappress?style=flat-square&color=07A3FF&label=Release" alt="Latest Release" />
+  </a>
+  <img src="https://img.shields.io/badge/WordPress-5.0%2B-21759B?style=flat-square&logo=wordpress&logoColor=white" alt="WordPress 5.0+" />
+  <img src="https://img.shields.io/badge/PHP-7.4%2B-777BB4?style=flat-square&logo=php&logoColor=white" alt="PHP 7.4+" />
+  <img src="https://img.shields.io/badge/Cloudflare-Workers%20Static%20Assets-F38020?style=flat-square&logo=cloudflare&logoColor=white" alt="Cloudflare Workers Static Assets" />
+  <img src="https://img.shields.io/badge/License-GPLv2%2B-22C55E?style=flat-square" alt="License GPLv2+" />
+</p>
 
-== Features ==
+---
 
-- **2-Step Automated Setup Wizard** — Connect Cloudflare API Token and create or select a Cloudflare Worker
-- **Direct Upload to Cloudflare Workers Static Assets** — Hash-based deduplication uploads only changed files
-- **Custom Domain Attachment** — Attach custom domains directly to your Cloudflare Worker
-- **One-Click Push to Live or Generate Static Only** — Real-time deployment terminal logs
-- **Auto Deploy** — Automatically export and redeploy when posts/pages are published or updated
-- **Not Found Redirects** — Generate `404.html` and `_redirects` rules (404 page, homepage, or specific page)
-- **Static Form Handler (Cloudflare Worker + Email API)** — Keep Contact Form 7, WPForms, Elementor, Fluent Forms, Gravity Forms, and HTML forms working on static sites via `POST /_wappress/form` using Resend, Brevo, Mailgun, or Custom Webhook, with Honeypot + optional Cloudflare Turnstile anti-spam
-- **Multilingual / Bilingual Support (Zero-Config)** — Automatically detects **Polylang**, **WPML**, and **TranslatePress** (directory URL mode `/en/`, `/id/`), exports homepages/posts/archives for every language, preserves SEO `hreflang` tags, and refreshes translated pages on Auto Deploy
-- **Built-in Performance Optimizations (All Included)**:
-  - HTML Minification
-  - Async CSS Loading
-  - Google Fonts Optimization (`display=swap`, preconnect, preload)
-  - Defer JavaScript
-  - Cookie Consent Banner & Third-Party Script Gating
-  - YouTube Lazy Loading (click-to-play thumbnails)
-  - CLS Optimization (image `aspect-ratio`, responsive video/iframe wrappers, `font-display: swap`)
-  - Static Asset Cache Headers (`_headers`)
-  - Custom Asset Paths
-  - External Asset Cache (self-host CDN resources on Cloudflare Edge)
+## Preview
 
-== Requirements ==
+### Dashboard & Live Deployment Terminal
+<p align="center">
+  <img src="assets/wappress-dash.png" alt="WapPress Dashboard & Live Deployment Terminal" width="100%" />
+</p>
 
-- WordPress 5.0 or newer
-- PHP 7.4 or newer (PHP 8.1+ recommended)
-- Cloudflare API Token with permissions:
-  - `Account > Workers Scripts > Edit`
-  - `Account > Account Settings > Read`
-  - `Zone > Zone > Read` & `Zone > Workers Routes > Edit` (for custom domains)
+### Build Locally in WordPress, Publish Globally on Cloudflare Edge
+<p align="center">
+  <img src="assets/local-wp.png" alt="Local WordPress to Cloudflare Static Site Workflow" width="100%" />
+</p>
 
-== File Structure ==
+---
 
-```
+## Overview
+
+**WapPress** converts your WordPress site — pages, posts, custom post types, taxonomy archives, Elementor assets, sitemaps, `robots.txt`, and `404.html` — into clean static HTML and deploys it directly to **Cloudflare Workers Static Assets** via the Cloudflare REST API.
+
+Design and manage your content anywhere (including **LocalWP** on your laptop), then publish globally to Cloudflare's edge network in a single click.
+
+---
+
+## Key Features
+
+### Deployment & Workflow
+- **2-Step Automated Setup Wizard** — Connect your Cloudflare API Token and create or select a Worker in seconds.
+- **Direct Upload with Deduplication** — Uses Cloudflare Workers Static Assets 4-step hash-based upload so only changed files are transferred, with automatic exponential-backoff retry on transient `429`/`5xx` errors.
+- **Custom Domain Attachment** — Attach your Cloudflare-managed custom domain directly to the Worker.
+- **One-Click Push to Live or Generate Static Only** — Monitor progress in a real-time deployment terminal with persistent log history.
+- **Auto Deploy** — Automatically export and redeploy whenever posts, pages, or CPTs are published or updated.
+- **Native GitHub Auto-Updater** — Receive update notifications and 1-click updates directly inside **WordPress Admin → Plugins**.
+
+### Dynamic Features on Static Hosting
+- **Serverless Static Form Handler (`POST /_wappress/form`)** — Keeps Contact Form 7, WPForms, Elementor Forms, Fluent Forms, Gravity Forms, and standard HTML forms working on static sites using **Resend**, **Brevo**, **Mailgun (US/EU)**, or a **Custom Webhook**.
+  - Supports **file upload attachments** (up to 5 files, 5 MB/file, 10 MB total) with dangerous-extension blocking.
+  - Built-in **Honeypot** + optional **Cloudflare Turnstile** anti-spam protection.
+  - Encrypted Cloudflare Worker `secret_text` bindings and 1-click **Send Test Email** verification.
+- **Zero-Config Multilingual / Bilingual Support** — Automatically detects **Polylang**, **WPML**, and **TranslatePress** (directory URL mode `/en/`, `/id/`), exports localized homepages/posts/archives, preserves SEO `hreflang` tags, and refreshes translations on Auto Deploy.
+- **Elementor & `.local` URL Handling** — Automatically rewrites plain, JSON-escaped (`https:\/\/`), and URL-encoded local/staging URLs in Elementor configs and bundles required Elementor/Elementor Pro frontend runtime chunks.
+- **Smart Not Found Routing** — Serve your theme's `404.html` (HTTP 404), redirect to your homepage, or serve a specific page directly via Cloudflare Worker routing.
+
+### Built-in Performance Optimizations
+| Optimization | Description |
+| :--- | :--- |
+| **HTML Minification** | Strips unnecessary whitespace and comments while preserving `<pre>`, `<script>`, `<style>`, and `<textarea>`. |
+| **Google Fonts Optimization** | Adds `preconnect` hints, `display=swap`, and self-hosts font assets on Cloudflare Edge. |
+| **External Asset Cache** | Downloads and serves external CDN CSS/JS/font assets directly from your Cloudflare Worker. |
+| **CLS Optimization** | Adds `aspect-ratio`, responsive video/iframe wrappers, and `font-display: swap`. |
+| **Static Cache Headers** | Generates `_headers` with immutable long-term caching for static assets. |
+| **Async CSS Loading** | Non-blocking stylesheet loading *(optional)*. |
+| **Defer JavaScript** | Defers non-critical script execution *(optional)*. |
+| **YouTube Lazy Loading** | Replaces heavy embeds with click-to-play thumbnails *(optional)*. |
+| **Cookie Consent Banner** | Lightweight consent banner with third-party script gating *(optional)*. |
+| **Custom Asset Paths** | Include additional custom files or folders in every export. |
+
+---
+
+## Requirements
+
+- **WordPress** `5.0+`
+- **PHP** `7.4+` (`8.1+` recommended)
+- **Cloudflare API Token** with permissions:
+  - `Account → Workers Scripts → Edit`
+  - `Account → Account Settings → Read`
+  - `Zone → Zone → Read` & `Zone → Workers Routes → Edit` *(required for custom domains)*
+
+---
+
+## Quick Start
+
+1. Download the latest `wappress-x.y.z.zip` from [GitHub Releases](https://github.com/lukmanbagus/wappress/releases/latest).
+2. In WordPress Admin, go to **Plugins → Add New → Upload Plugin**, upload the ZIP, and activate **WapPress**.
+3. Open **WapPress** in the sidebar and complete the **2-step Setup Wizard** (enter your Cloudflare API Token and create/select a Worker).
+4. Click **Push to Live** — your static site is now live on Cloudflare Edge.
+
+---
+
+## File Structure
+
+```text
 wappress/
 ├── wappress.php                            # Main plugin bootstrap
-├── uninstall.php                           # Clean up options & export/cache directories
+├── uninstall.php                           # Clean up options, transients & export/cache dirs
 ├── includes/
 │   ├── class-wappress-admin.php            # Admin menus, settings, AJAX & hooks
 │   ├── class-wappress-cloudflare.php       # Cloudflare Workers Static Assets API client
-│   ├── class-wappress-exporter.php         # Static HTML & asset exporter
-│   └── class-wappress-optimizer.php        # All performance & asset optimizations
+│   ├── class-wappress-exporter.php         # Static HTML, Elementor & asset exporter
+│   ├── class-wappress-forms.php            # Serverless Static Form Handler & Worker script
+│   ├── class-wappress-multilingual.php     # Polylang, WPML & TranslatePress integration
+│   ├── class-wappress-optimizer.php        # Performance & asset optimizations
+│   └── class-wappress-updater.php          # Native GitHub Release auto-updater
 ├── templates/
 │   ├── inc/header.php                      # Shared admin header
 │   ├── wizard-page.php                     # 2-step setup wizard
@@ -69,18 +124,16 @@ wappress/
     └── wappress-icon.svg                   # Sidebar menu icon
 ```
 
-== Export Location ==
+---
 
-Static files are exported to:
-```
-/wp-content/uploads/wappress-export/
-```
+## Export & Cache Directories
 
-Cached external CDN assets are stored in:
-```
-/wp-content/uploads/wappress-cache/
-```
+- **Static Export Output:** `/wp-content/uploads/wappress-export/`
+- **External Asset Cache:** `/wp-content/uploads/wappress-cache/`
 
-== License ==
+---
 
-GPL v2 or later
+## Author & License
+
+Created by **[Lukman Bagus](https://lukmanbagus.com)**.  
+Licensed under **GPL v2 or later**.
