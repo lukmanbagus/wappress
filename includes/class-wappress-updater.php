@@ -23,6 +23,9 @@ class WapPress_Updater {
     /** @var string Current installed version */
     private $version;
 
+    /** @var string Last error message during update check */
+    private $last_error = '';
+
     /**
      * @param string $plugin_file Absolute path to main plugin file.
      * @param string $version     Current plugin version.
@@ -37,15 +40,19 @@ class WapPress_Updater {
         add_action('upgrader_process_complete', [$this, 'clear_cache_after_update'], 10, 2);
         add_filter('plugin_row_meta', [$this, 'add_check_update_link'], 10, 2);
         add_action('admin_init', [$this, 'handle_manual_update_check']);
+        add_action('admin_notices', [$this, 'render_manual_check_notice']);
     }
 
     /**
      * Fetch latest release metadata from GitHub (cached for 6 hours).
+     * Automatically falls back to GitHub web redirect when the REST API hits rate limits (HTTP 403).
      *
      * @param bool $force_refresh Bypass transient cache when true.
      * @return array|false
      */
     public function get_latest_release($force_refresh = false) {
+        $this->last_error = '';
+
         if (!$force_refresh) {
             $cached = get_transient(self::TRANSIENT_KEY);
             if ($cached !== false) {
@@ -53,8 +60,33 @@ class WapPress_Updater {
             }
         }
 
-        $repo    = apply_filters('wappress_github_updater_repo', self::GITHUB_REPO);
-        $api_url = 'https://api.github.com/repos/' . trim((string) $repo, '/') . '/releases/latest';
+        $repo    = trim((string) apply_filters('wappress_github_updater_repo', self::GITHUB_REPO), '/');
+        $release = $this->fetch_latest_release_via_api($repo);
+
+        if (!$release) {
+            // Fallback to GitHub web redirect (not subject to the 60 req/hr unauthenticated API limit).
+            $release = $this->fetch_latest_release_via_redirect($repo);
+        }
+
+        if (!$release) {
+            // Cache failure briefly (5 minutes) to avoid hammering GitHub on outages.
+            set_transient(self::TRANSIENT_KEY, 'error', 5 * MINUTE_IN_SECONDS);
+            return false;
+        }
+
+        set_transient(self::TRANSIENT_KEY, $release, self::CACHE_TTL);
+
+        return $release;
+    }
+
+    /**
+     * Fetch latest release metadata from GitHub REST API.
+     *
+     * @param string $repo Repository slug (owner/name).
+     * @return array|false
+     */
+    private function fetch_latest_release_via_api($repo) {
+        $api_url = 'https://api.github.com/repos/' . $repo . '/releases/latest';
 
         $headers = [
             'Accept'     => 'application/vnd.github+json',
@@ -67,19 +99,24 @@ class WapPress_Updater {
         }
 
         $response = wp_remote_get($api_url, [
-            'timeout' => 15,
+            'timeout' => 12,
             'headers' => $headers,
         ]);
 
-        if (is_wp_error($response) || (int) wp_remote_retrieve_response_code($response) !== 200) {
-            // Cache failure briefly (15 minutes) to avoid hammering GitHub on outages.
-            set_transient(self::TRANSIENT_KEY, 'error', 15 * MINUTE_IN_SECONDS);
+        if (is_wp_error($response)) {
+            $this->last_error = $response->get_error_message();
+            return false;
+        }
+
+        $status_code = (int) wp_remote_retrieve_response_code($response);
+        if ($status_code !== 200) {
+            $this->last_error = 'GitHub API returned HTTP ' . $status_code;
             return false;
         }
 
         $data = json_decode((string) wp_remote_retrieve_body($response), true);
         if (!is_array($data) || empty($data['tag_name'])) {
-            set_transient(self::TRANSIENT_KEY, 'error', 15 * MINUTE_IN_SECONDS);
+            $this->last_error = 'Invalid GitHub release payload';
             return false;
         }
 
@@ -87,11 +124,11 @@ class WapPress_Updater {
         $package_url = $this->resolve_package_url($data);
 
         if ($version === '' || $package_url === '') {
-            set_transient(self::TRANSIENT_KEY, 'error', 15 * MINUTE_IN_SECONDS);
+            $this->last_error = 'Release asset package URL not found';
             return false;
         }
 
-        $release = [
+        return [
             'version'      => $version,
             'tag_name'     => (string) $data['tag_name'],
             'name'         => (string) ($data['name'] ?? ('WapPress ' . $data['tag_name'])),
@@ -100,10 +137,66 @@ class WapPress_Updater {
             'published_at' => (string) ($data['published_at'] ?? ''),
             'package'      => $package_url,
         ];
+    }
 
-        set_transient(self::TRANSIENT_KEY, $release, self::CACHE_TTL);
+    /**
+     * Fallback: resolve latest release tag & package URL via GitHub's /releases/latest HTTP 302 redirect.
+     * Works reliably even when the unauthenticated GitHub REST API rate limit (60 req/hr) is exceeded.
+     *
+     * @param string $repo Repository slug (owner/name).
+     * @return array|false
+     */
+    private function fetch_latest_release_via_redirect($repo) {
+        $latest_url = 'https://github.com/' . $repo . '/releases/latest';
+        $headers    = [
+            'User-Agent' => 'WapPress/' . $this->version . '; ' . home_url('/'),
+        ];
 
-        return $release;
+        $response = wp_remote_head($latest_url, [
+            'timeout'     => 12,
+            'redirection' => 0,
+            'headers'     => $headers,
+        ]);
+
+        if (is_wp_error($response)) {
+            $this->last_error = $response->get_error_message();
+            return false;
+        }
+
+        $location = (string) wp_remote_retrieve_header($response, 'location');
+        if ($location === '' || !preg_match('~/releases/tag/([^/?#]+)~', $location, $matches)) {
+            $this->last_error = 'Could not resolve latest release tag from GitHub';
+            return false;
+        }
+
+        $tag_name = rawurldecode(trim($matches[1]));
+        $version  = ltrim($tag_name, "vV \t\n\r");
+        if ($version === '') {
+            return false;
+        }
+
+        // Prefer the attached wappress-{version}.zip release asset; fall back to GitHub tag archive.
+        $asset_url   = 'https://github.com/' . $repo . '/releases/download/' . rawurlencode($tag_name) . '/wappress-' . rawurlencode($version) . '.zip';
+        $asset_check = wp_remote_head($asset_url, [
+            'timeout'     => 10,
+            'redirection' => 0,
+            'headers'     => $headers,
+        ]);
+
+        $asset_code  = !is_wp_error($asset_check) ? (int) wp_remote_retrieve_response_code($asset_check) : 0;
+        $package_url = in_array($asset_code, [200, 301, 302], true)
+            ? $asset_url
+            : ('https://github.com/' . $repo . '/archive/refs/tags/' . rawurlencode($tag_name) . '.zip');
+
+        return [
+            'version'      => $version,
+            'tag_name'     => $tag_name,
+            'name'         => 'WapPress ' . $tag_name,
+            'body'         => '',
+            'html_url'     => 'https://github.com/' . $repo . '/releases/tag/' . rawurlencode($tag_name),
+            'published_at' => '',
+            'package'      => $package_url,
+        ];
     }
 
     /**
@@ -303,11 +396,67 @@ class WapPress_Updater {
         check_admin_referer('wappress_check_update_nonce');
 
         delete_transient(self::TRANSIENT_KEY);
+        $release = $this->get_latest_release(true);
+
         delete_site_transient('update_plugins');
         wp_update_plugins();
 
-        wp_safe_redirect(admin_url('plugins.php'));
+        $query_args = [];
+        if (!$release) {
+            $query_args['wappress_update_status'] = 'error';
+            if ($this->last_error !== '') {
+                set_transient('wappress_update_check_error', $this->last_error, 60);
+            }
+        } elseif (version_compare($release['version'], $this->version, '>')) {
+            $query_args['wappress_update_status'] = 'available';
+            $query_args['wappress_latest']        = $release['version'];
+        } else {
+            $query_args['wappress_update_status'] = 'up_to_date';
+            $query_args['wappress_latest']        = $release['version'];
+        }
+
+        wp_safe_redirect(add_query_arg($query_args, admin_url('plugins.php')));
         exit;
+    }
+
+    /**
+     * Render feedback notice on the Plugins page after clicking "Check for updates".
+     */
+    public function render_manual_check_notice() {
+        if (empty($_GET['wappress_update_status']) || !current_user_can('update_plugins')) {
+            return;
+        }
+
+        $status = sanitize_key(wp_unslash($_GET['wappress_update_status']));
+        $latest = isset($_GET['wappress_latest']) ? sanitize_text_field(wp_unslash($_GET['wappress_latest'])) : '';
+
+        if ($status === 'available' && $latest !== '') {
+            echo '<div class="notice notice-info is-dismissible"><p>'
+                . sprintf(
+                    /* translators: 1: Latest version, 2: Current version */
+                    esc_html__('WapPress v%1$s is available! You are currently running v%2$s. Click "update now" below the plugin to install.', 'wappress'),
+                    esc_html($latest),
+                    esc_html($this->version)
+                )
+                . '</p></div>';
+        } elseif ($status === 'up_to_date') {
+            $ver = $latest !== '' ? $latest : $this->version;
+            echo '<div class="notice notice-success is-dismissible"><p>'
+                . sprintf(
+                    /* translators: %s: Installed version */
+                    esc_html__('WapPress is up to date (v%s).', 'wappress'),
+                    esc_html($ver)
+                )
+                . '</p></div>';
+        } elseif ($status === 'error') {
+            $err = (string) get_transient('wappress_update_check_error');
+            delete_transient('wappress_update_check_error');
+            $detail = $err !== '' ? (' (' . $err . ')') : '';
+            echo '<div class="notice notice-warning is-dismissible"><p>'
+                . esc_html__('Could not check for WapPress updates from GitHub right now.', 'wappress')
+                . esc_html($detail)
+                . '</p></div>';
+        }
     }
 
     /**
