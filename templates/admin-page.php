@@ -142,6 +142,18 @@ $wappress_current_user_label = ($wappress_current_user instanceof WP_User && $wa
                                             <td class="py-3 font-semibold text-slate-500">Cloudflare Worker Name</td>
                                             <td class="py-3 text-slate-700"><?php echo esc_html($wappress_project !== '' ? $wappress_project : '-'); ?></td>
                                         </tr>
+                                        <?php
+                                        $wappress_ml_summary = WapPress::get_instance()->multilingual()->get_status_summary();
+                                        if ($wappress_ml_summary['key'] !== 'none') :
+                                            $wappress_ml_langs = !empty($wappress_ml_summary['languages'])
+                                                ? ' (' . implode(', ', $wappress_ml_summary['languages']) . ')'
+                                                : '';
+                                        ?>
+                                        <tr class="border-b border-slate-100">
+                                            <td class="py-3 font-semibold text-slate-500">Multilingual</td>
+                                            <td class="py-3 text-slate-700"><?php echo esc_html($wappress_ml_summary['label'] . $wappress_ml_langs); ?></td>
+                                        </tr>
+                                        <?php endif; ?>
                                     </tbody>
                                 </table>
                             </div>

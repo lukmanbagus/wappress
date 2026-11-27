@@ -23,20 +23,28 @@ class WapPress_Exporter {
     /** @var WapPress_Forms|null */
     private $forms;
 
+    /** @var WapPress_Multilingual|null */
+    private $multilingual;
+
     /** @var string */
     private $export_dir = '';
 
+    /** @var string[] Extra hreflang URLs discovered while fetching pages */
+    private $discovered_hreflang_urls = [];
+
     /**
-     * @param WapPress_Optimizer  $optimizer    Optimizer instance.
-     * @param WapPress_Cloudflare $cloudflare   Cloudflare client instance.
-     * @param callable            $log_callback Log callback function($type, $message).
-     * @param WapPress_Forms|null $forms        Static forms handler instance.
+     * @param WapPress_Optimizer         $optimizer    Optimizer instance.
+     * @param WapPress_Cloudflare        $cloudflare   Cloudflare client instance.
+     * @param callable                   $log_callback Log callback function($type, $message).
+     * @param WapPress_Forms|null        $forms        Static forms handler instance.
+     * @param WapPress_Multilingual|null $multilingual Multilingual handler instance.
      */
-    public function __construct(WapPress_Optimizer $optimizer, WapPress_Cloudflare $cloudflare, $log_callback, $forms = null) {
+    public function __construct(WapPress_Optimizer $optimizer, WapPress_Cloudflare $cloudflare, $log_callback, $forms = null, $multilingual = null) {
         $this->optimizer    = $optimizer;
         $this->cloudflare   = $cloudflare;
         $this->log_callback = $log_callback;
         $this->forms        = $forms;
+        $this->multilingual = $multilingual;
     }
 
     private function log($type, $message) {
@@ -87,12 +95,31 @@ class WapPress_Exporter {
         $urls_to_fetch = $this->discover_urls();
         $this->log('info', 'Found ' . count($urls_to_fetch) . ' URLs to export');
 
+        $queue          = array_values($urls_to_fetch);
+        $visited        = [];
         $exported_count = 0;
-        foreach ($urls_to_fetch as $url) {
+
+        while (!empty($queue)) {
+            $url = array_shift($queue);
+            $key = untrailingslashit((string) $url);
+            if ($key === '' || isset($visited[$key])) {
+                continue;
+            }
+            $visited[$key]                  = true;
+            $this->discovered_hreflang_urls = [];
+
             if ($this->fetch_url($url)) {
                 $exported_count++;
                 if ($exported_count % 10 === 0) {
-                    $this->log('info', "Fetched {$exported_count}/" . count($urls_to_fetch) . ' URLs...');
+                    $this->log('info', "Fetched {$exported_count} URLs...");
+                }
+
+                // Queue any newly discovered same-origin hreflang URLs.
+                foreach ($this->discovered_hreflang_urls as $alt_url) {
+                    $alt_key = untrailingslashit((string) $alt_url);
+                    if ($alt_key !== '' && !isset($visited[$alt_key])) {
+                        $queue[] = $alt_url;
+                    }
                 }
             }
         }
@@ -129,22 +156,27 @@ class WapPress_Exporter {
                 $this->log('info', 'Auto deploy: no prior export found, running full export...');
                 $this->export_to_static($this->export_dir);
             } else {
-                $url = get_permalink($post_id);
-                if (!is_string($url) || $url === '') {
+                $urls_to_refresh = ($this->multilingual instanceof WapPress_Multilingual && $this->multilingual->is_active())
+                    ? $this->multilingual->get_urls_for_single_post($post_id)
+                    : array_values(array_unique(array_filter([get_permalink($post_id), home_url('/')])));
+
+                if (empty($urls_to_refresh)) {
                     throw new Exception('Failed to resolve permalink for post ID: ' . intval($post_id));
                 }
 
-                $this->log('info', 'Auto deploy triggered for URL: ' . $url);
+                $this->log('info', 'Auto deploy triggered for ' . count($urls_to_refresh) . ' URL(s)');
 
-                if (!$this->fetch_url($url)) {
-                    throw new Exception('Failed to export updated URL: ' . $url);
+                $fetched_any = false;
+                foreach ($urls_to_refresh as $refresh_url) {
+                    if ($this->fetch_url($refresh_url)) {
+                        $fetched_any = true;
+                    }
                 }
 
-                // Refresh homepage and sitemaps so post listings stay up to date.
-                $home_url = home_url('/');
-                if (trailingslashit($url) !== trailingslashit($home_url)) {
-                    $this->fetch_url($home_url);
+                if (!$fetched_any) {
+                    throw new Exception('Failed to export updated post URLs for post ID: ' . intval($post_id));
                 }
+
                 $this->export_sitemap_xml();
             }
 
@@ -189,6 +221,21 @@ class WapPress_Exporter {
 
         $post_types = array_values($post_types);
 
+        // Public taxonomy archives (categories, tags, public custom taxonomies with published posts).
+        $taxonomies = get_taxonomies(['public' => true], 'names');
+        unset($taxonomies['post_format']);
+        $taxonomies = is_array($taxonomies) ? array_values($taxonomies) : [];
+
+        // Delegate to multilingual discovery when Polylang, WPML, or TranslatePress is active.
+        if ($this->multilingual instanceof WapPress_Multilingual && $this->multilingual->is_active()) {
+            $summary    = $this->multilingual->get_status_summary();
+            $lang_label = !empty($summary['languages']) ? implode(', ', $summary['languages']) : 'auto';
+            $this->log('info', 'Multilingual detected: ' . $summary['label'] . ' (' . $lang_label . ')');
+
+            $urls = $this->multilingual->discover_urls($post_types, $taxonomies);
+            return apply_filters('wappress_export_urls', $urls);
+        }
+
         $post_ids = get_posts([
             'post_type'              => $post_types,
             'post_status'            => 'publish',
@@ -206,13 +253,9 @@ class WapPress_Exporter {
             }
         }
 
-        // Public taxonomy archives (categories, tags, public custom taxonomies with published posts).
-        $taxonomies = get_taxonomies(['public' => true], 'names');
-        unset($taxonomies['post_format']);
-
         if (!empty($taxonomies)) {
             $terms = get_terms([
-                'taxonomy'   => array_values($taxonomies),
+                'taxonomy'   => $taxonomies,
                 'hide_empty' => true,
             ]);
             if (!is_wp_error($terms) && is_array($terms)) {
@@ -261,6 +304,9 @@ class WapPress_Exporter {
 
         $html = $content;
         if (stripos($content_type, 'text/html') !== false) {
+            if ($this->multilingual instanceof WapPress_Multilingual) {
+                $this->discovered_hreflang_urls = $this->multilingual->extract_hreflang_urls($html);
+            }
             $html = $this->process_html_document($html);
         }
 
@@ -1540,14 +1586,28 @@ class WapPress_Exporter {
             '/<link[^>]*rel=["\']edituri["\'][^>]*>/i',
             '/<link[^>]*rel=["\']wlwmanifest["\'][^>]*>/i',
             '/<link[^>]*rel=["\']oembed["\'][^>]*>/i',
-            '/<link[^>]*rel=["\']alternate["\'][^>]*>/i',
             '/<link[^>]*rel=["\']restapi["\'][^>]*>/i',
             '/<meta[^>]*generator[^>]*>/i',
             '/<style[^>]*>\s*\.admin-bar[^<]*<\/style>/i',
             '/<style[^>]*>\s*html\s*\.admin-bar[^<]*<\/style>/i',
         ];
 
-        return (string) preg_replace($patterns, '', $html);
+        $html = (string) preg_replace($patterns, '', $html);
+
+        // Remove RSS/Atom/oEmbed alternate links while preserving multilingual SEO hreflang tags.
+        $html = (string) preg_replace_callback(
+            '/<link\b[^>]*rel=["\']alternate["\'][^>]*>/i',
+            function ($matches) {
+                $tag = $matches[0];
+                if (preg_match('/\bhreflang=["\'][^"\']+["\']/i', $tag)) {
+                    return $tag;
+                }
+                return '';
+            },
+            $html
+        );
+
+        return $html;
     }
 
     /**

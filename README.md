@@ -3,7 +3,7 @@ Contributors: lukmanbagus
 Tags: static site, cloudflare, cloudflare workers, export, deploy, html
 Requires at least: 5.0
 Tested up to: 6.9
-Stable tag: 0.1.3
+Stable tag: 0.1.4-beta
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -23,6 +23,7 @@ WapPress converts your WordPress site (pages, posts, custom post types, taxonomy
 - **Auto Deploy** — Automatically export and redeploy when posts/pages are published or updated
 - **Not Found Redirects** — Generate `404.html` and `_redirects` rules (404 page, homepage, or specific page)
 - **Static Form Handler (Cloudflare Worker + Email API)** — Keep Contact Form 7, WPForms, Elementor, Fluent Forms, Gravity Forms, and HTML forms working on static sites via `POST /_wappress/form` using Resend, Brevo, Mailgun, or Custom Webhook, with Honeypot + optional Cloudflare Turnstile anti-spam
+- **Multilingual / Bilingual Support (Zero-Config)** — Automatically detects **Polylang**, **WPML**, and **TranslatePress** (directory URL mode `/en/`, `/id/`), exports homepages/posts/archives for every language, preserves SEO `hreflang` tags, and refreshes translated pages on Auto Deploy
 - **Built-in Performance Optimizations (All Included)**:
   - HTML Minification
   - Async CSS Loading

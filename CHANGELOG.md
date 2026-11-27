@@ -2,6 +2,17 @@
 
 All notable changes to **WapPress** are documented in this file.
 
+## [v0.1.4-beta] - 2026-11-27
+
+### Added
+- **Multilingual / Bilingual Support (`WapPress_Multilingual`):** Automatic zero-config detection and full static export support for **Polylang**, **WPML**, and **TranslatePress** (directory URL mode `/en/`, `/id/`). Exports localized homepages, posts, pages, CPTs, and taxonomy archives for every active language, refreshes translated variants on Auto Deploy, discovers extra same-origin `hreflang` URLs automatically, and displays active languages in the Dashboard *Active Configuration* table.
+- **Cloudflare API Auto-Retry with Exponential Backoff:** Automatically retries transient Cloudflare API & network errors (`429`, `500`, `502`, `503`, `504`, `520`, `522`, `524`, or connection timeouts) up to 3 times (`2s`, `4s`, `8s`) during deployment.
+- **25 MiB File Size Guard:** Automatically skips files exceeding Cloudflare Workers Static Assets' 25 MiB per-file limit with a clear warning in deployment logs.
+
+### Fixed
+- **SEO `hreflang` Tag Preservation:** Fixed `cleanup_wordpress_elements()` so `<link rel="alternate" hreflang="...">` tags are preserved while RSS/Atom/oEmbed alternate links are still removed.
+- **Clean Error Formatting in Live Terminal:** Extracts concise error titles/messages instead of dumping raw Cloudflare HTML error pages into deployment logs.
+
 ## [v0.1.3] - 2026-11-26
 
 ### Added

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WapPress
  * Description: Export WordPress pages as static HTML and deploy directly to Cloudflare Workers Static Assets with an automated setup wizard.
- * Version: 0.1.3
+ * Version: 0.1.4-beta
  * Author: Lukman Bagus
  * Author URI: https://lukmanbagus.com
  * License: GPL v2
@@ -11,7 +11,7 @@
 
 defined('ABSPATH') || exit;
 
-define('WAPPRESS_VERSION', '0.1.3');
+define('WAPPRESS_VERSION', '0.1.4-beta');
 define('WAPPRESS_PLUGIN_FILE', __FILE__);
 define('WAPPRESS_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('WAPPRESS_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -19,6 +19,7 @@ define('WAPPRESS_SLUG', 'wappress');
 
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-optimizer.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-forms.php';
+require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-multilingual.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-cloudflare.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-exporter.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-admin.php';
@@ -74,6 +75,9 @@ class WapPress {
     /** @var WapPress_Forms */
     private $forms;
 
+    /** @var WapPress_Multilingual */
+    private $multilingual;
+
     /** @var WapPress_Cloudflare */
     private $cloudflare;
 
@@ -103,12 +107,13 @@ class WapPress {
         $export_dir   = $this->get_export_dir();
         $log_callback = [$this, 'add_deploy_log'];
 
-        $this->optimizer  = new WapPress_Optimizer($export_dir, WAPPRESS_PLUGIN_DIR, $log_callback);
-        $this->forms      = new WapPress_Forms($log_callback);
-        $this->cloudflare = new WapPress_Cloudflare(WAPPRESS_PLUGIN_DIR, $log_callback, $this->forms);
-        $this->exporter   = new WapPress_Exporter($this->optimizer, $this->cloudflare, $log_callback, $this->forms);
-        $this->admin      = new WapPress_Admin($this);
-        $this->updater    = new WapPress_Updater(WAPPRESS_PLUGIN_FILE, WAPPRESS_VERSION);
+        $this->optimizer    = new WapPress_Optimizer($export_dir, WAPPRESS_PLUGIN_DIR, $log_callback);
+        $this->forms        = new WapPress_Forms($log_callback);
+        $this->multilingual = new WapPress_Multilingual($log_callback);
+        $this->cloudflare   = new WapPress_Cloudflare(WAPPRESS_PLUGIN_DIR, $log_callback, $this->forms);
+        $this->exporter     = new WapPress_Exporter($this->optimizer, $this->cloudflare, $log_callback, $this->forms, $this->multilingual);
+        $this->admin        = new WapPress_Admin($this);
+        $this->updater      = new WapPress_Updater(WAPPRESS_PLUGIN_FILE, WAPPRESS_VERSION);
     }
 
     /**
@@ -168,6 +173,13 @@ class WapPress {
      */
     public function forms() {
         return $this->forms;
+    }
+
+    /**
+     * @return WapPress_Multilingual
+     */
+    public function multilingual() {
+        return $this->multilingual;
     }
 
     /**

@@ -517,7 +517,14 @@ class WapPress_Cloudflare {
         $manifest = [];
         $file_map = [];
 
+        $max_file_bytes = 25 * 1024 * 1024; // Cloudflare Workers Static Assets 25 MiB per-file limit.
+
         foreach ($all_files as $manifest_path => $absolute) {
+            $file_size = @filesize($absolute);
+            if ($file_size !== false && $file_size > $max_file_bytes) {
+                $this->log('warning', 'Skipping file larger than 25 MiB Cloudflare limit: ' . $manifest_path);
+                continue;
+            }
             $content = @file_get_contents($absolute);
             if ($content === false) {
                 $this->log('warning', 'Skipping unreadable file: ' . $manifest_path);
@@ -550,8 +557,9 @@ class WapPress_Cloudflare {
         );
 
         if ($session_raw['http_code'] !== 200) {
-            $this->log('error', 'Session response: ' . substr($session_raw['body'], 0, 500));
-            throw new Exception('Failed to start asset upload session (HTTP ' . $session_raw['http_code'] . ')');
+            $summary = $this->format_api_error_body($session_raw['body'], $session_raw['http_code']);
+            $this->log('error', 'Session response: ' . $summary);
+            throw new Exception('Failed to start asset upload session (HTTP ' . $session_raw['http_code'] . ') — ' . $summary);
         }
 
         $session_resp = json_decode($session_raw['body'], true) ?: [];
@@ -991,10 +999,11 @@ class WapPress_Cloudflare {
     }
 
     /**
-     * Make a raw HTTP request via WordPress HTTP API.
+     * Make a raw HTTP request via WordPress HTTP API with automatic retry
+     * on transient Cloudflare / network errors (429, 500, 502, 503, 504, 520, 522, 524).
      *
      * @return array{http_code: int, body: string}
-     * @throws Exception On WP_Error.
+     * @throws Exception On persistent WP_Error.
      */
     private function api_raw($method, $url, $auth_token, $body = null, $extra_headers = []) {
         $headers = ['Authorization' => 'Bearer ' . $auth_token];
@@ -1008,7 +1017,7 @@ class WapPress_Cloudflare {
 
         $args = [
             'method'  => strtoupper((string) $method),
-            'timeout' => 300,
+            'timeout' => 120,
             'headers' => $headers,
         ];
 
@@ -1016,16 +1025,68 @@ class WapPress_Cloudflare {
             $args['body'] = $body;
         }
 
-        $response = wp_remote_request($url, $args);
+        $retryable_codes = [429, 500, 502, 503, 504, 520, 522, 524];
+        $max_retries     = 3;
+        $attempt         = 0;
 
-        if (is_wp_error($response)) {
-            throw new Exception('HTTP error: ' . $response->get_error_message());
+        while (true) {
+            $response = wp_remote_request($url, $args);
+
+            if (is_wp_error($response)) {
+                if ($attempt < $max_retries) {
+                    $attempt++;
+                    $delay = (int) pow(2, $attempt); // 2s, 4s, 8s.
+                    $this->log('warning', "Cloudflare API connection error ({$response->get_error_message()}) — retrying ({$attempt}/{$max_retries}) in {$delay}s...");
+                    sleep($delay);
+                    continue;
+                }
+                throw new Exception('HTTP error: ' . $response->get_error_message());
+            }
+
+            $http_code = (int) wp_remote_retrieve_response_code($response);
+            $resp_body = (string) (wp_remote_retrieve_body($response) ?: '');
+
+            if (in_array($http_code, $retryable_codes, true) && $attempt < $max_retries) {
+                $attempt++;
+                $delay = (int) pow(2, $attempt); // 2s, 4s, 8s.
+                $this->log('warning', "Cloudflare API returned HTTP {$http_code} — retrying ({$attempt}/{$max_retries}) in {$delay}s...");
+                sleep($delay);
+                continue;
+            }
+
+            return [
+                'http_code' => $http_code,
+                'body'      => $resp_body,
+            ];
+        }
+    }
+
+    /**
+     * Format an error response body cleanly (avoids dumping raw Cloudflare HTML pages into logs).
+     *
+     * @param string $body      Raw response body.
+     * @param int    $http_code HTTP status code.
+     * @return string
+     */
+    private function format_api_error_body($body, $http_code) {
+        $trimmed = trim((string) $body);
+        if ($trimmed === '') {
+            return 'Empty response (HTTP ' . $http_code . ')';
         }
 
-        return [
-            'http_code' => (int) wp_remote_retrieve_response_code($response),
-            'body'      => (string) (wp_remote_retrieve_body($response) ?: ''),
-        ];
+        $json = json_decode($trimmed, true);
+        if (is_array($json) && !empty($json['errors'][0]['message'])) {
+            return (string) $json['errors'][0]['message'];
+        }
+
+        if (stripos($trimmed, '<html') !== false || stripos($trimmed, '<!doctype html') !== false) {
+            if (preg_match('/<title[^>]*>(.*?)<\/title>/is', $trimmed, $m)) {
+                return trim(wp_strip_all_tags($m[1]));
+            }
+            return 'Cloudflare returned an HTML error page (HTTP ' . $http_code . ')';
+        }
+
+        return substr($trimmed, 0, 300);
     }
 
     /**
