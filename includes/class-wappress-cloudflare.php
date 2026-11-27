@@ -864,30 +864,111 @@ class WapPress_Cloudflare {
     }
 
     /**
-     * Upload the Worker script with static assets binding and optional form bindings.
+     * Resolve Not Found Redirect configuration for Cloudflare Worker bindings & assets config.
+     *
+     * @return array{type: string, target: string}
+     */
+    public function get_not_found_worker_config() {
+        $type = get_option('wappress_not_found_target_type', '404');
+        $type = is_string($type) ? $type : '404';
+        if (!in_array($type, ['404', 'home', 'page'], true)) {
+            $type = '404';
+        }
+
+        if ($type === 'home') {
+            return [
+                'type'   => 'home',
+                'target' => '/index.html',
+            ];
+        }
+
+        if ($type === 'page') {
+            $page_id = intval(get_option('wappress_not_found_target_page_id', 0));
+            if ($page_id > 0) {
+                $post = get_post($page_id);
+                if ($post instanceof WP_Post && $post->post_type === 'page' && $post->post_status === 'publish') {
+                    $permalink = get_permalink($page_id);
+                    $path      = is_string($permalink) ? (string) wp_parse_url($permalink, PHP_URL_PATH) : '';
+                    $home_path = (string) wp_parse_url(home_url('/'), PHP_URL_PATH);
+                    if ($home_path !== '' && $home_path !== '/' && strpos($path, $home_path) === 0) {
+                        $path = substr($path, strlen($home_path));
+                    }
+                    $path = trim($path, '/');
+                    if ($path === '') {
+                        $target = '/index.html';
+                    } elseif (preg_match('/\.[a-z0-9]+$/i', $path)) {
+                        $target = '/' . $path;
+                    } else {
+                        $target = '/' . $path . '/index.html';
+                    }
+
+                    return [
+                        'type'   => 'page',
+                        'target' => $target,
+                    ];
+                }
+            }
+
+            // Fallback to theme 404 page if selected page no longer exists.
+            $type = '404';
+        }
+
+        return [
+            'type'   => '404',
+            'target' => '/404.html',
+        ];
+    }
+
+    /**
+     * Upload the Worker script with static assets binding, 404 routing config, and optional form bindings.
      *
      * @throws Exception On API error.
      */
     private function put_worker_script($account_id, $project_name, $token, $completion_jwt) {
+        $not_found = $this->get_not_found_worker_config();
+
         $worker_js = ($this->forms instanceof WapPress_Forms)
             ? $this->forms->get_worker_script()
-            : "export default {\n  async fetch(request, env) {\n    try {\n      return await env.ASSETS.fetch(request);\n    } catch (e) {\n      try {\n        const u = new URL('/404.html', request.url);\n        const r = await env.ASSETS.fetch(new Request(u));\n        return new Response(r.body, { status: 404, headers: r.headers });\n      } catch (_) {\n        return new Response('Not Found', { status: 404 });\n      }\n    }\n  }\n};\n";
+            : $this->get_default_worker_script();
+
+        $bindings = ($this->forms instanceof WapPress_Forms && $this->forms->is_enabled())
+            ? $this->forms->get_worker_bindings()
+            : [
+                ['type' => 'assets', 'name' => 'ASSETS'],
+            ];
+
+        // Ensure ASSETS binding is always present even if forms bindings change.
+        $has_assets_binding = false;
+        foreach ($bindings as $binding) {
+            if (isset($binding['type']) && $binding['type'] === 'assets') {
+                $has_assets_binding = true;
+                break;
+            }
+        }
+        if (!$has_assets_binding) {
+            array_unshift($bindings, ['type' => 'assets', 'name' => 'ASSETS']);
+        }
+
+        // Always pass Not Found Redirect settings to the Worker script.
+        $bindings[] = ['type' => 'plain_text', 'name' => 'WAPPRESS_NOT_FOUND_TYPE', 'text' => $not_found['type']];
+        $bindings[] = ['type' => 'plain_text', 'name' => 'WAPPRESS_NOT_FOUND_TARGET', 'text' => $not_found['target']];
+
+        // Use '404-page' for default theme 404 so Cloudflare Edge serves /404.html directly;
+        // use 'none' for custom home/page redirects so the Worker script handles them.
+        $cf_not_found_handling = ($not_found['type'] === '404') ? '404-page' : 'none';
 
         $metadata_payload = [
             'main_module'        => 'main.js',
             'compatibility_date' => '2024-01-01',
+            'bindings'           => $bindings,
             'assets'             => [
                 'jwt'    => $completion_jwt,
                 'config' => [
                     'html_handling'      => 'auto-trailing-slash',
-                    'not_found_handling' => '404-page',
+                    'not_found_handling' => $cf_not_found_handling,
                 ],
             ],
         ];
-
-        if ($this->forms instanceof WapPress_Forms && $this->forms->is_enabled()) {
-            $metadata_payload['bindings'] = $this->forms->get_worker_bindings();
-        }
 
         $metadata = wp_json_encode($metadata_payload, JSON_UNESCAPED_SLASHES);
 
@@ -917,6 +998,80 @@ class WapPress_Cloudflare {
             $err = $deploy_resp['errors'][0]['message'] ?? wp_json_encode($deploy_resp);
             throw new Exception('Worker deployment failed: ' . $err);
         }
+    }
+
+    /**
+     * Fallback Worker ES module script when WapPress_Forms is not injected.
+     *
+     * @return string
+     */
+    private function get_default_worker_script() {
+        return <<<'JS'
+async function handleNotFound(request, env) {
+  const mode = (env.WAPPRESS_NOT_FOUND_TYPE || '404').toLowerCase();
+  const target = env.WAPPRESS_NOT_FOUND_TARGET || '/404.html';
+  const url = new URL(request.url);
+  const isAssetExt = /\.(?:js|mjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|json|xml|txt|pdf|mp4|webm|mp3|wav)$/i.test(url.pathname);
+
+  if ((request.method !== 'GET' && request.method !== 'HEAD') || isAssetExt || !env.ASSETS) {
+    return new Response('Not Found', { status: 404 });
+  }
+
+  if (mode === 'home') {
+    const homeUrl = new URL('/index.html', request.url);
+    const homeRes = await env.ASSETS.fetch(new Request(homeUrl, { method: request.method, headers: request.headers }));
+    if (homeRes.ok) {
+      return new Response(homeRes.body, { status: 200, headers: homeRes.headers });
+    }
+    return Response.redirect(new URL('/', request.url).toString(), 302);
+  }
+
+  if (mode === 'page' && target && target !== '/404.html') {
+    const pageUrl = new URL(target, request.url);
+    const pageRes = await env.ASSETS.fetch(new Request(pageUrl, { method: request.method, headers: request.headers }));
+    if (pageRes.ok) {
+      return new Response(pageRes.body, { status: 200, headers: pageRes.headers });
+    }
+  }
+
+  const notFoundUrl = new URL('/404.html', request.url);
+  const notFoundRes = await env.ASSETS.fetch(new Request(notFoundUrl, { method: request.method, headers: request.headers }));
+  if (notFoundRes.ok) {
+    const headers = new Headers(notFoundRes.headers);
+    if (!headers.has('Content-Type')) {
+      headers.set('Content-Type', 'text/html; charset=utf-8');
+    }
+    return new Response(notFoundRes.body, { status: 404, headers });
+  }
+
+  return new Response('Not Found', { status: 404 });
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      const assetRes = await env.ASSETS.fetch(request);
+      if (assetRes.status !== 404) {
+        return assetRes;
+      }
+
+      const mode = (env.WAPPRESS_NOT_FOUND_TYPE || '404').toLowerCase();
+      const contentType = (assetRes.headers.get('content-type') || '').toLowerCase();
+      if (mode === '404' && contentType.includes('text/html')) {
+        return assetRes;
+      }
+
+      return await handleNotFound(request, env);
+    } catch (e) {
+      try {
+        return await handleNotFound(request, env);
+      } catch (_) {
+        return new Response('Not Found', { status: 404 });
+      }
+    }
+  }
+};
+JS;
     }
 
     /**

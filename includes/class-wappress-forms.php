@@ -628,6 +628,46 @@ async function handleFormSubmission(request, env) {
   }
 }
 
+async function handleNotFound(request, env) {
+  const mode = (env.WAPPRESS_NOT_FOUND_TYPE || '404').toLowerCase();
+  const target = env.WAPPRESS_NOT_FOUND_TARGET || '/404.html';
+  const url = new URL(request.url);
+  const isAssetExt = /\.(?:js|mjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|json|xml|txt|pdf|mp4|webm|mp3|wav)$/i.test(url.pathname);
+
+  if ((request.method !== 'GET' && request.method !== 'HEAD') || isAssetExt || !env.ASSETS) {
+    return new Response('Not Found', { status: 404 });
+  }
+
+  if (mode === 'home') {
+    const homeUrl = new URL('/index.html', request.url);
+    const homeRes = await env.ASSETS.fetch(new Request(homeUrl, { method: request.method, headers: request.headers }));
+    if (homeRes.ok) {
+      return new Response(homeRes.body, { status: 200, headers: homeRes.headers });
+    }
+    return Response.redirect(new URL('/', request.url).toString(), 302);
+  }
+
+  if (mode === 'page' && target && target !== '/404.html') {
+    const pageUrl = new URL(target, request.url);
+    const pageRes = await env.ASSETS.fetch(new Request(pageUrl, { method: request.method, headers: request.headers }));
+    if (pageRes.ok) {
+      return new Response(pageRes.body, { status: 200, headers: pageRes.headers });
+    }
+  }
+
+  const notFoundUrl = new URL('/404.html', request.url);
+  const notFoundRes = await env.ASSETS.fetch(new Request(notFoundUrl, { method: request.method, headers: request.headers }));
+  if (notFoundRes.ok) {
+    const headers = new Headers(notFoundRes.headers);
+    if (!headers.has('Content-Type')) {
+      headers.set('Content-Type', 'text/html; charset=utf-8');
+    }
+    return new Response(notFoundRes.body, { status: 404, headers });
+  }
+
+  return new Response('Not Found', { status: 404 });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -637,12 +677,21 @@ export default {
     }
 
     try {
-      return await env.ASSETS.fetch(request);
+      const assetRes = await env.ASSETS.fetch(request);
+      if (assetRes.status !== 404) {
+        return assetRes;
+      }
+
+      const mode = (env.WAPPRESS_NOT_FOUND_TYPE || '404').toLowerCase();
+      const contentType = (assetRes.headers.get('content-type') || '').toLowerCase();
+      if (mode === '404' && contentType.includes('text/html')) {
+        return assetRes;
+      }
+
+      return await handleNotFound(request, env);
     } catch (e) {
       try {
-        const u = new URL('/404.html', request.url);
-        const r = await env.ASSETS.fetch(new Request(u));
-        return new Response(r.body, { status: 404, headers: r.headers });
+        return await handleNotFound(request, env);
       } catch (_) {
         return new Response('Not Found', { status: 404 });
       }

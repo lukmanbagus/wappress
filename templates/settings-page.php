@@ -334,7 +334,7 @@ $wappress_settings_nav = [
                                     <option value="home" <?php selected($wappress_not_found_type, 'home'); ?>>Home page</option>
                                     <option value="page" <?php selected($wappress_not_found_type, 'page'); ?>>Specific page</option>
                                 </select>
-                                <p class="text-xs text-slate-500 mt-2">Applied during export by generating 404.html and a Cloudflare _redirects rule.</p>
+                                <p class="text-xs text-slate-500 mt-2">Applied during deploy via 404.html and Cloudflare Worker routing (plus _redirects for compatibility).</p>
                             </div>
                             <div>
                                 <label for="wappress_not_found_target_page_id" class="block text-xs font-bold text-slate-700 mb-2">Page</label>

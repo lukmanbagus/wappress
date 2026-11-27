@@ -378,25 +378,51 @@ class WapPress_Exporter {
     }
 
     private function export_404_html() {
-        $url = home_url('/?p=-1');
         $this->log('info', 'Generating 404.html using theme template...');
 
-        $response = wp_remote_get($url, [
-            'timeout'     => 30,
-            'sslverify'   => false,
-            'user-agent'  => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-            'redirection' => 5,
-        ]);
+        // Try a non-existent pretty path first (triggers 404.php / Elementor 404 template reliably),
+        // then fall back to query-string candidates for plain permalinks.
+        $candidates = [
+            home_url('/wappress-404-not-found-' . substr(md5(home_url('/')), 0, 8) . '/'),
+            home_url('/?p=999999999'),
+            home_url('/?p=-1'),
+        ];
 
-        if (is_wp_error($response)) {
-            $this->log('warning', 'Failed to generate 404.html: ' . $response->get_error_message());
-            return false;
+        $selected_html = '';
+        $fallback_html = '';
+
+        foreach ($candidates as $url) {
+            $response = wp_remote_get($url, [
+                'timeout'     => 30,
+                'sslverify'   => false,
+                'user-agent'  => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                'redirection' => 3,
+            ]);
+
+            if (is_wp_error($response)) {
+                continue;
+            }
+
+            $status_code  = (int) wp_remote_retrieve_response_code($response);
+            $content_type = (string) wp_remote_retrieve_header($response, 'content-type');
+            $html         = (string) wp_remote_retrieve_body($response);
+
+            if (trim($html) === '' || stripos($content_type, 'text/html') === false) {
+                continue;
+            }
+
+            if ($status_code === 404) {
+                $selected_html = $html;
+                break;
+            }
+
+            if ($fallback_html === '') {
+                $fallback_html = $html;
+            }
         }
 
-        $content_type = (string) wp_remote_retrieve_header($response, 'content-type');
-        $html         = (string) wp_remote_retrieve_body($response);
-
-        if (trim($html) === '' || stripos($content_type, 'text/html') === false) {
+        $html = $selected_html !== '' ? $selected_html : $fallback_html;
+        if (trim($html) === '') {
             $this->log('warning', 'Failed to generate 404.html: invalid or empty HTML response');
             return false;
         }
