@@ -609,8 +609,11 @@ class WapPress_Exporter {
     private function process_external_plugin_files() {
         $processed_count      = 0;
         $copied_assets        = [];
-        $scannable_extensions = ['xml', 'html', 'htm', 'css', 'js', 'xsl', 'xslt'];
+        $scannable_extensions = ['xml', 'html', 'htm', 'css', 'js', 'json', 'xsl', 'xslt'];
         $files_to_check       = [];
+
+        // Copy Elementor / Elementor Pro frontend runtime JS/CSS chunks if active.
+        $this->copy_elementor_runtime_assets();
 
         $iterator = new RecursiveIteratorIterator(
             new RecursiveDirectoryIterator($this->export_dir, RecursiveDirectoryIterator::SKIP_DOTS),
@@ -675,30 +678,119 @@ class WapPress_Exporter {
         }
     }
 
+    /**
+     * Copy Elementor and Elementor Pro frontend runtime JS/CSS chunks and libraries
+     * loaded dynamically via webpack.runtime.min.js (not directly referenced in HTML).
+     */
+    private function copy_elementor_runtime_assets() {
+        $plugins_dir = rtrim(wp_normalize_path(WP_PLUGIN_DIR), '/');
+        $elementor_active = defined('ELEMENTOR_VERSION') || is_dir($plugins_dir . '/elementor/assets');
+        if (!$elementor_active) {
+            return;
+        }
+
+        $allowed_ext = ['js', 'css', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'json'];
+        $skip_prefix = ['admin', 'editor', 'app', 'dev-tools', 'import-export', 'kit-library', 'notes', 'onboarding', 'qux', 'packages'];
+
+        $targets = [
+            'elementor/assets/js',
+            'elementor/assets/css/conditionals',
+            'elementor/assets/lib/swiper',
+            'elementor/assets/lib/eicons',
+            'elementor/assets/lib/font-awesome',
+            'elementor/assets/lib/animations',
+            'elementor/assets/lib/dialog',
+            'elementor/assets/lib/waypoints',
+            'elementor/assets/lib/share-link',
+            'elementor-pro/assets/js',
+            'elementor-pro/assets/css/conditionals',
+        ];
+
+        $copied = 0;
+
+        foreach ($targets as $rel_dir) {
+            $src_dir = $plugins_dir . '/' . $rel_dir;
+            if (!is_dir($src_dir)) {
+                continue;
+            }
+
+            $iterator = new RecursiveIteratorIterator(
+                new RecursiveDirectoryIterator($src_dir, RecursiveDirectoryIterator::SKIP_DOTS),
+                RecursiveIteratorIterator::LEAVES_ONLY
+            );
+
+            foreach ($iterator as $file) {
+                if (!$file->isFile()) {
+                    continue;
+                }
+
+                $filename = $file->getFilename();
+                $ext      = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+                if (!in_array($ext, $allowed_ext, true)) {
+                    continue;
+                }
+
+                // Skip source maps and admin/editor-only scripts.
+                if (substr($filename, -4) === '.map') {
+                    continue;
+                }
+                $lower_name = strtolower($filename);
+                $is_admin_asset = false;
+                foreach ($skip_prefix as $prefix) {
+                    if (strpos($lower_name, $prefix) === 0) {
+                        $is_admin_asset = true;
+                        break;
+                    }
+                }
+                if ($is_admin_asset) {
+                    continue;
+                }
+
+                $src_norm   = wp_normalize_path($file->getPathname());
+                $rel_plugin = ltrim(str_replace($plugins_dir, '', $src_norm), '/');
+                $dest_path  = $this->export_dir . '/wp-content/plugins/' . $rel_plugin;
+
+                if (file_exists($dest_path)) {
+                    continue;
+                }
+
+                $dest_dir = dirname($dest_path);
+                if (!is_dir($dest_dir)) {
+                    wp_mkdir_p($dest_dir);
+                }
+
+                if (@copy($src_norm, $dest_path)) {
+                    $copied++;
+                }
+            }
+        }
+
+        if ($copied > 0) {
+            $this->log('info', "Copied {$copied} Elementor runtime frontend assets");
+        }
+    }
+
     private function extract_asset_urls($content) {
         $urls     = [];
         $home_url = home_url('/');
 
+        // Normalize a scan copy so JSON-escaped (\/) and HTML-encoded (&quot;) URLs in Elementor configs & data-settings are discovered.
+        $scan_content = html_entity_decode((string) $content, ENT_QUOTES, 'UTF-8');
+        $scan_content = str_replace(['\\/', '\\\\/'], '/', $scan_content);
+
         $patterns = [
-            '/(?:https?:)?\/\/[^\s"\'\)>]+\/wp-content\/plugins\/[^\s"\'\)>]+/i',
-            '/(?:https?:)?\/\/[^\s"\'\)>]+\/wp-content\/themes\/[^\s"\'\)>]+/i',
-            '/(?:https?:)?\/\/[^\s"\'\)>]+\/wp-includes\/[^\s"\'\)>]+/i',
-            '/["\'\(]\s*(\/wp-content\/plugins\/[^\s"\'\)>]+)/i',
-            '/["\'\(]\s*(\/wp-content\/themes\/[^\s"\'\)>]+)/i',
-            '/["\'\(]\s*(\/wp-includes\/[^\s"\'\)>]+)/i',
-            '/href\s*=\s*["\']([^"\']*\/wp-content\/plugins\/[^"\']+)["\']/i',
-            '/href\s*=\s*["\']([^"\']*\/wp-content\/themes\/[^"\']+)["\']/i',
-            '/href\s*=\s*["\']([^"\']*\/wp-includes\/[^"\']+)["\']/i',
-            '/src\s*=\s*["\']([^"\']*\/wp-content\/plugins\/[^"\']+)["\']/i',
-            '/src\s*=\s*["\']([^"\']*\/wp-content\/themes\/[^"\']+)["\']/i',
-            '/src\s*=\s*["\']([^"\']*\/wp-includes\/[^"\']+)["\']/i',
-            '/url\s*\(\s*["\']?([^"\')\s]*\/wp-content\/plugins\/[^"\')\s]+)["\']?\s*\)/i',
-            '/url\s*\(\s*["\']?([^"\')\s]*\/wp-content\/themes\/[^"\')\s]+)["\']?\s*\)/i',
+            '/(?:https?:)?\/\/[^\s"\'\)>\\\\]+\/wp-content\/(?:plugins|themes|uploads)\/[^\s"\'\)>\\\\]+/i',
+            '/(?:https?:)?\/\/[^\s"\'\)>\\\\]+\/wp-includes\/[^\s"\'\)>\\\\]+/i',
+            '/["\'\(]\s*(\/wp-content\/(?:plugins|themes|uploads)\/[^\s"\'\)>\\\\]+)/i',
+            '/["\'\(]\s*(\/wp-includes\/[^\s"\'\)>\\\\]+)/i',
+            '/(?:href|src|data-src|data-lazy-src|data-bg)\s*=\s*["\']([^"\']*\/wp-content\/(?:plugins|themes|uploads)\/[^"\']+)["\']/i',
+            '/(?:href|src|data-src|data-lazy-src|data-bg)\s*=\s*["\']([^"\']*\/wp-includes\/[^"\']+)["\']/i',
+            '/url\s*\(\s*["\']?([^"\')\s]*\/wp-content\/(?:plugins|themes|uploads)\/[^"\')\s]+)["\']?\s*\)/i',
             '/url\s*\(\s*["\']?([^"\')\s]*\/wp-includes\/[^"\')\s]+)["\']?\s*\)/i',
         ];
 
         foreach ($patterns as $pattern) {
-            if (preg_match_all($pattern, $content, $matches)) {
+            if (preg_match_all($pattern, $scan_content, $matches)) {
                 $group = $matches[1] ?? $matches[0];
                 foreach ($group as $url) {
                     $url = trim((string) $url);
@@ -706,9 +798,15 @@ class WapPress_Exporter {
                         continue;
                     }
                     $url = preg_replace('/^["\'\(\s]+/', '', $url);
-                    $url = preg_replace('/["\'\)\s]+$/', '', $url);
+                    $url = preg_replace('/["\'\)\s,;\}]+$/', '', $url);
 
                     if (strpos($url, 'wp-content') === false && strpos($url, 'wp-includes') === false) {
+                        continue;
+                    }
+
+                    // Skip directory-only references (e.g. elementorFrontendConfig.urls.assets ending with /).
+                    $clean_no_query = $this->strip_url_query_and_fragment($url);
+                    if (substr($clean_no_query, -1) === '/' || pathinfo($clean_no_query, PATHINFO_EXTENSION) === '') {
                         continue;
                     }
 
@@ -960,15 +1058,19 @@ class WapPress_Exporter {
         $assets_to_fetch = [];
 
         $attr_map = [
-            'link'   => ['query' => '//link[@href]',   'attr' => 'href'],
-            'script' => ['query' => '//script[@src]',  'attr' => 'src'],
-            'video'  => ['query' => '//video[@poster]','attr' => 'poster'],
-            'audio'  => ['query' => '//audio[@src]',   'attr' => 'src'],
-            'iframe' => ['query' => '//iframe[@src]',  'attr' => 'src'],
-            'embed'  => ['query' => '//embed[@src]',   'attr' => 'src'],
-            'object' => ['query' => '//object[@data]', 'attr' => 'data'],
-            'input'  => ['query' => '//input[@src]',   'attr' => 'src'],
-            'track'  => ['query' => '//track[@src]',   'attr' => 'src'],
+            'link'        => ['query' => '//link[@href]',                'attr' => 'href'],
+            'script'      => ['query' => '//script[@src]',               'attr' => 'src'],
+            'video'       => ['query' => '//video[@poster]',             'attr' => 'poster'],
+            'audio'       => ['query' => '//audio[@src]',                'attr' => 'src'],
+            'iframe'      => ['query' => '//iframe[@src]',               'attr' => 'src'],
+            'embed'       => ['query' => '//embed[@src]',                'attr' => 'src'],
+            'object'      => ['query' => '//object[@data]',              'attr' => 'data'],
+            'input'       => ['query' => '//input[@src]',                'attr' => 'src'],
+            'track'       => ['query' => '//track[@src]',                'attr' => 'src'],
+            'data_src'    => ['query' => '//*[@data-src]',               'attr' => 'data-src'],
+            'data_lazy'   => ['query' => '//*[@data-lazy-src]',          'attr' => 'data-lazy-src'],
+            'data_bg'     => ['query' => '//*[@data-bg]',                'attr' => 'data-bg'],
+            'data_bg_img' => ['query' => '//*[@data-background-image]',  'attr' => 'data-background-image'],
         ];
 
         foreach ($attr_map as $spec) {
@@ -1611,54 +1713,92 @@ class WapPress_Exporter {
     }
 
     /**
-     * Replace WordPress site/home URLs with the target Cloudflare deployment domain.
+     * Replace WordPress site/home URLs with the target Cloudflare deployment domain
+     * across plain, JSON-escaped (\/), double-escaped (\\/), and URL-encoded formats.
      *
-     * @param string $html HTML/XML/text content.
+     * @param string $html HTML/CSS/JS/JSON/XML content.
      * @return string
      */
     private function replace_wordpress_urls($html) {
         $target_domain = $this->cloudflare->get_target_domain();
-        if ($target_domain === '') {
+        if ($target_domain === '' || !is_string($html) || $html === '') {
             return $html;
         }
 
+        $target_domain                = rtrim($target_domain, '/');
         $site_url                     = site_url();
         $home_url                     = home_url();
         $target_url                   = 'https://' . $target_domain;
         $target_url_protocol_relative = '//' . $target_domain;
 
         $urls_to_replace = array_unique(array_filter([
-            $site_url,
-            $home_url,
-            untrailingslashit($site_url),
-            untrailingslashit($home_url),
             trailingslashit($site_url),
             trailingslashit($home_url),
+            untrailingslashit($site_url),
+            untrailingslashit($home_url),
         ]));
 
         foreach ($urls_to_replace as $old_url) {
-            $old_url_https             = preg_replace('/^http:/', 'https:', $old_url);
-            $old_url_http              = preg_replace('/^https:/', 'http:', $old_url);
-            $old_url_protocol_relative = preg_replace('/^https?:/', '', $old_url);
+            $old_url_https             = preg_replace('/^http:/i', 'https:', $old_url);
+            $old_url_http              = preg_replace('/^https:/i', 'http:', $old_url);
+            $old_url_protocol_relative = preg_replace('/^https?:/i', '', $old_url);
 
-            if (substr($old_url, -1) === '/') {
-                $target_with_trailing          = trailingslashit($target_url);
-                $target_protocol_with_trailing = trailingslashit($target_url_protocol_relative);
-                $html                          = str_replace($old_url_https, $target_with_trailing, $html);
-                $html                          = str_replace($old_url_http, $target_with_trailing, $html);
-                $html                          = str_replace($old_url_protocol_relative, $target_protocol_with_trailing, $html);
-            } else {
-                $target_no_trailing          = untrailingslashit($target_url);
-                $target_protocol_no_trailing = untrailingslashit($target_url_protocol_relative);
-                $html                        = str_replace($old_url_https, $target_no_trailing, $html);
-                $html                        = str_replace($old_url_http, $target_no_trailing, $html);
-                $html                        = str_replace($old_url_protocol_relative, $target_protocol_no_trailing, $html);
-            }
+            $has_trailing = (substr($old_url, -1) === '/');
+            $target_abs   = $has_trailing ? trailingslashit($target_url) : untrailingslashit($target_url);
+            $target_rel   = $has_trailing ? trailingslashit($target_url_protocol_relative) : untrailingslashit($target_url_protocol_relative);
+
+            // 1. Plain URLs (https://, http://, //).
+            $html = str_replace(
+                [$old_url_https, $old_url_http, $old_url_protocol_relative],
+                [$target_abs, $target_abs, $target_rel],
+                $html
+            );
+
+            // 2. JSON-escaped URLs (https:\/\/, http:\/\/, \/\/) — e.g. Elementor elementorFrontendConfig & data-settings.
+            $json_old_https  = str_replace('/', '\\/', $old_url_https);
+            $json_old_http   = str_replace('/', '\\/', $old_url_http);
+            $json_old_rel    = str_replace('/', '\\/', $old_url_protocol_relative);
+            $json_target_abs = str_replace('/', '\\/', $target_abs);
+            $json_target_rel = str_replace('/', '\\/', $target_rel);
+
+            $html = str_replace(
+                [$json_old_https, $json_old_http, $json_old_rel],
+                [$json_target_abs, $json_target_abs, $json_target_rel],
+                $html
+            );
+
+            // 3. Double-escaped URLs inside nested JS strings (https:\\/\\/).
+            $dbl_old_https  = str_replace('/', '\\\\/', $old_url_https);
+            $dbl_old_http   = str_replace('/', '\\\\/', $old_url_http);
+            $dbl_target_abs = str_replace('/', '\\\\/', $target_abs);
+
+            $html = str_replace(
+                [$dbl_old_https, $dbl_old_http],
+                [$dbl_target_abs, $dbl_target_abs],
+                $html
+            );
+
+            // 4. URL-encoded URLs (https%3A%2F%2F, http%3A%2F%2F).
+            $enc_old_https  = rawurlencode($old_url_https);
+            $enc_old_http   = rawurlencode($old_url_http);
+            $enc_target_abs = rawurlencode($target_abs);
+
+            $html = str_ireplace(
+                [$enc_old_https, $enc_old_http],
+                [$enc_target_abs, $enc_target_abs],
+                $html
+            );
         }
 
+        // Replace plain and JSON-escaped localhost / 127.0.0.1 references.
         $html = preg_replace(
             '/(https?:)?\/\/(localhost|127\.0\.0\.1)(:\d+)?/i',
-            'https://' . rtrim($target_domain, '/'),
+            'https://' . $target_domain,
+            $html
+        );
+        $html = preg_replace(
+            '/(https?:)?\\\\\/\\\\\/(localhost|127\.0\.0\.1)(:\d+)?/i',
+            'https:\\/\\/' . $target_domain,
             $html
         );
 

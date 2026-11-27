@@ -2,6 +2,19 @@
 
 All notable changes to **WapPress** are documented in this file.
 
+## [v0.2.0] - 2026-11-27
+
+Stable release bringing full **Multilingual / Bilingual support**, **Elementor & `.local` URL fixes**, and **Cloudflare API auto-retry**.
+
+### Added
+- **Elementor & Elementor Pro Dynamic Runtime Asset Bundling:** Automatically copies frontend webpack JS/CSS chunks, Swiper, eicons, Font Awesome, animations, dialog, and waypoints libraries so dynamic Elementor widgets work out of the box on static hosting (without copying admin/editor files).
+- **Lazy-Load & JSON Asset Extraction:** Extracts and rewrites assets from `data-src`, `data-lazy-src`, `data-bg`, `data-background-image`, HTML-encoded `data-settings`, and `wp-content/uploads/` (including Elementor generated CSS and slideshow images), plus `.json` scanning.
+- **Multilingual / Bilingual Support (`WapPress_Multilingual`):** Full zero-config support for **Polylang**, **WPML**, and **TranslatePress** (directory URL mode `/en/`, `/id/`), including localized homepages, posts/archives, multilingual Auto Deploy, `hreflang` URL discovery, and SEO `hreflang` tag preservation.
+- **Cloudflare API Auto-Retry & 25 MiB Guard:** Automatic exponential backoff retries (3×) on transient Cloudflare API errors (`429/5xx`) and clean error formatting in Live Deployment Logs.
+
+### Fixed
+- **Remaining `.local` / `localhost` URLs in Elementor Configs:** Upgraded `replace_wordpress_urls()` to replace plain, JSON-escaped (`https:\/\/`), double-escaped (`https:\\/\\/`), and URL-encoded (`https%3A%2F%2F`) origin URLs across HTML, CSS, JS, and JSON files (including `elementorFrontendConfig` and `data-settings`).
+
 ## [v0.1.4-beta] - 2026-11-27
 
 ### Added
