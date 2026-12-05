@@ -178,6 +178,7 @@ class WapPress_Exporter {
                 }
 
                 $this->export_sitemap_xml();
+                $this->optimizer->export_headers_file();
             }
 
             $this->cloudflare->deploy($this->export_dir);

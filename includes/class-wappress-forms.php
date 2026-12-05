@@ -809,32 +809,54 @@ async function handleNotFound(request, env) {
   return new Response('Not Found', { status: 404 });
 }
 
+function isWorkersDevHost(request) {
+  try {
+    const host = new URL(request.url).hostname.toLowerCase();
+    return host === 'workers.dev' || host.endsWith('.workers.dev');
+  } catch (_) {
+    return false;
+  }
+}
+
+function applyWorkersDevNoIndex(request, response, env) {
+  if (!response || env.WAPPRESS_NOINDEX_WORKERS_DEV !== '1' || !isWorkersDevHost(request)) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  headers.set('X-Robots-Tag', 'noindex, nofollow');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
     if (url.pathname === '/_wappress/form') {
-      return handleFormSubmission(request, env);
+      return applyWorkersDevNoIndex(request, await handleFormSubmission(request, env), env);
     }
 
     try {
       const assetRes = await env.ASSETS.fetch(request);
       if (assetRes.status !== 404) {
-        return assetRes;
+        return applyWorkersDevNoIndex(request, assetRes, env);
       }
 
       const mode = (env.WAPPRESS_NOT_FOUND_TYPE || '404').toLowerCase();
       const contentType = (assetRes.headers.get('content-type') || '').toLowerCase();
       if (mode === '404' && contentType.includes('text/html')) {
-        return assetRes;
+        return applyWorkersDevNoIndex(request, assetRes, env);
       }
 
-      return await handleNotFound(request, env);
+      return applyWorkersDevNoIndex(request, await handleNotFound(request, env), env);
     } catch (e) {
       try {
-        return await handleNotFound(request, env);
+        return applyWorkersDevNoIndex(request, await handleNotFound(request, env), env);
       } catch (_) {
-        return new Response('Not Found', { status: 404 });
+        return applyWorkersDevNoIndex(request, new Response('Not Found', { status: 404 }), env);
       }
     }
   }

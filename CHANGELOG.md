@@ -2,6 +2,20 @@
 
 All notable changes to **WapPress** are documented in this file.
 
+## [v0.2.2] - 2026-12-05
+
+### Added
+- **SEO Protection for `*.workers.dev` (`X-Robots-Tag: noindex, nofollow`):** Prevents search engines from indexing default `*.workers.dev` preview/subdomain URLs so they never duplicate or compete with your custom domain in search results. Enabled by default (`wappress_noindex_workers_dev`) with a dedicated toggle in **Settings → Workers.dev SEO**, applied at Cloudflare Edge via Static Assets `_headers` rules (`https://:project.:subdomain.workers.dev/*` & `https://:worker.workers.dev/*`) plus Worker script fallback (`WAPPRESS_NOINDEX_WORKERS_DEV`) for 404/redirect/form responses while keeping custom domains 100% indexable.
+- **Static Forms File Upload Attachments:** Added `multipart/form-data` file upload support to the Cloudflare Worker form handler (`POST /_wappress/form`) with safety limits (up to 5 files, 5 MB per file, 10 MB total), filename sanitization, and blocked executable extension filtering across Resend, Brevo, Mailgun, and Custom Webhook providers.
+- **Manual Update Check Notice:** Added clear WordPress Admin notice feedback when manually clicking **Check for updates** on the Plugins page.
+
+### Fixed
+- **Cloudflare Workers Static Assets `_headers` Deployment:** Attached `_headers` content to `metadata.assets.config._headers` during Direct Upload API deployment (and excluded `/_headers` from the public asset manifest) so both `Cache-Control` and `X-Robots-Tag` rules are properly enforced by Cloudflare Edge rather than served as a plain static file. Also refreshes `_headers` automatically during single-post Auto Deploy.
+- **GitHub Auto-Updater Rate-Limit Fallback:** Added a GitHub `/releases/latest` redirect fallback in `WapPress_Updater` when unauthenticated GitHub REST API requests encounter rate limits.
+
+### Documentation
+- Refreshed `README.md` with updated overview and plugin screenshots.
+
 ## [v0.2.1] - 2026-11-27
 
 ### Fixed

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WapPress
  * Description: Export WordPress pages as static HTML and deploy directly to Cloudflare Workers Static Assets with an automated setup wizard.
- * Version: 0.2.1
+ * Version: 0.2.2
  * Author: Lukman Bagus
  * Author URI: https://lukmanbagus.com
  * License: GPL v2
@@ -11,7 +11,7 @@
 
 defined('ABSPATH') || exit;
 
-define('WAPPRESS_VERSION', '0.2.1');
+define('WAPPRESS_VERSION', '0.2.2');
 define('WAPPRESS_PLUGIN_FILE', __FILE__);
 define('WAPPRESS_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('WAPPRESS_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -42,11 +42,12 @@ register_activation_hook(__FILE__, function () {
     // Clean up any legacy license verification cron from previous versions.
     wp_clear_scheduled_hook('wappress_verify_license_event');
 
-    // Enable safe performance optimizations by default on fresh installs.
+    // Enable safe performance & SEO optimizations by default on fresh installs.
     add_option('wappress_minify_html_enabled', 1);
     add_option('wappress_google_fonts_enabled', 1);
     add_option('wappress_cls_optimize_enabled', 1);
     add_option('wappress_cache_headers_enabled', 1);
+    add_option('wappress_noindex_workers_dev', 1);
     add_option('wappress_external_cache_enabled', 1);
 
     // Theme/UX-sensitive optimizations remain off by default so users can opt in safely.

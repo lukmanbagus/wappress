@@ -484,6 +484,10 @@ class WapPress_Cloudflare {
         $all_files         = [];
         $normalized_export = rtrim(wp_normalize_path($export_dir), '/');
         $base_len          = strlen($normalized_export) + 1;
+        $headers_file      = $normalized_export . '/_headers';
+        $headers_content   = (is_file($headers_file) && is_readable($headers_file))
+            ? (string) @file_get_contents($headers_file)
+            : '';
 
         $iterator = new RecursiveIteratorIterator(
             new RecursiveDirectoryIterator($normalized_export, RecursiveDirectoryIterator::SKIP_DOTS),
@@ -498,6 +502,11 @@ class WapPress_Cloudflare {
             $abs_norm = wp_normalize_path($abs);
             $rel_raw  = substr($abs_norm, $base_len);
             $bn       = basename($abs_norm);
+
+            if ($rel_raw === '_headers') {
+                // Sent via metadata.assets.config._headers so Cloudflare applies rules without exposing /_headers publicly.
+                continue;
+            }
 
             if (in_array($bn, $cf_exclude, true)) {
                 $this->log('info', 'Skipping CF control file: ' . $rel_raw);
@@ -641,7 +650,13 @@ class WapPress_Cloudflare {
 
         // STEP 4: Deploy Worker script bound to uploaded assets.
         $this->log('info', 'Deploying Worker with uploaded assets...');
-        $this->put_worker_script($account_id, $project_name, $token, $completion_jwt);
+        if (trim($headers_content) !== '') {
+            $this->log('info', 'Attaching _headers rules to Cloudflare Workers Static Assets config...');
+        }
+        $this->put_worker_script($account_id, $project_name, $token, $completion_jwt, $headers_content);
+        if (get_option('wappress_noindex_workers_dev', 1)) {
+            $this->log('success', 'SEO protection active: *.workers.dev serves X-Robots-Tag: noindex, nofollow');
+        }
 
         $workers_subdomain = (string) get_option('wappress_workers_subdomain', '');
         if ($workers_subdomain === '') {
@@ -920,12 +935,19 @@ class WapPress_Cloudflare {
     }
 
     /**
-     * Upload the Worker script with static assets binding, 404 routing config, and optional form bindings.
+     * Upload the Worker script with static assets binding, 404 routing config,
+     * _headers config (including *.workers.dev noindex), and optional form bindings.
      *
+     * @param string      $account_id      Cloudflare account ID.
+     * @param string      $project_name    Worker script name.
+     * @param string      $token           Cloudflare API token.
+     * @param string      $completion_jwt  Static assets completion JWT.
+     * @param string|null $headers_content Optional raw _headers content. Pass null to apply default workers.dev noindex rules when enabled.
      * @throws Exception On API error.
      */
-    private function put_worker_script($account_id, $project_name, $token, $completion_jwt) {
-        $not_found = $this->get_not_found_worker_config();
+    private function put_worker_script($account_id, $project_name, $token, $completion_jwt, $headers_content = null) {
+        $not_found       = $this->get_not_found_worker_config();
+        $noindex_workers = (bool) get_option('wappress_noindex_workers_dev', 1);
 
         $worker_js = ($this->forms instanceof WapPress_Forms)
             ? $this->forms->get_worker_script()
@@ -949,13 +971,32 @@ class WapPress_Cloudflare {
             array_unshift($bindings, ['type' => 'assets', 'name' => 'ASSETS']);
         }
 
-        // Always pass Not Found Redirect settings to the Worker script.
+        // Always pass Not Found Redirect and workers.dev SEO settings to the Worker script.
         $bindings[] = ['type' => 'plain_text', 'name' => 'WAPPRESS_NOT_FOUND_TYPE', 'text' => $not_found['type']];
         $bindings[] = ['type' => 'plain_text', 'name' => 'WAPPRESS_NOT_FOUND_TARGET', 'text' => $not_found['target']];
+        $bindings[] = ['type' => 'plain_text', 'name' => 'WAPPRESS_NOINDEX_WORKERS_DEV', 'text' => $noindex_workers ? '1' : '0'];
 
         // Use '404-page' for default theme 404 so Cloudflare Edge serves /404.html directly;
         // use 'none' for custom home/page redirects so the Worker script handles them.
         $cf_not_found_handling = ($not_found['type'] === '404') ? '404-page' : 'none';
+
+        $assets_config = [
+            'html_handling'      => 'auto-trailing-slash',
+            'not_found_handling' => $cf_not_found_handling,
+        ];
+
+        if ($headers_content === null) {
+            $resolved_headers = ($noindex_workers && class_exists('WapPress_Optimizer'))
+                ? WapPress_Optimizer::get_workers_dev_noindex_headers()
+                : '';
+        } else {
+            $resolved_headers = (string) $headers_content;
+        }
+
+        $resolved_headers = trim($resolved_headers);
+        if ($resolved_headers !== '') {
+            $assets_config['_headers'] = $resolved_headers . "\n";
+        }
 
         $metadata_payload = [
             'main_module'        => 'main.js',
@@ -963,10 +1004,7 @@ class WapPress_Cloudflare {
             'bindings'           => $bindings,
             'assets'             => [
                 'jwt'    => $completion_jwt,
-                'config' => [
-                    'html_handling'      => 'auto-trailing-slash',
-                    'not_found_handling' => $cf_not_found_handling,
-                ],
+                'config' => $assets_config,
             ],
         ];
 
@@ -1007,6 +1045,28 @@ class WapPress_Cloudflare {
      */
     private function get_default_worker_script() {
         return <<<'JS'
+function isWorkersDevHost(request) {
+  try {
+    const host = new URL(request.url).hostname.toLowerCase();
+    return host === 'workers.dev' || host.endsWith('.workers.dev');
+  } catch (_) {
+    return false;
+  }
+}
+
+function applyWorkersDevNoIndex(request, response, env) {
+  if (!response || env.WAPPRESS_NOINDEX_WORKERS_DEV !== '1' || !isWorkersDevHost(request)) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  headers.set('X-Robots-Tag', 'noindex, nofollow');
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
 async function handleNotFound(request, env) {
   const mode = (env.WAPPRESS_NOT_FOUND_TYPE || '404').toLowerCase();
   const target = env.WAPPRESS_NOT_FOUND_TARGET || '/404.html';
@@ -1052,21 +1112,21 @@ export default {
     try {
       const assetRes = await env.ASSETS.fetch(request);
       if (assetRes.status !== 404) {
-        return assetRes;
+        return applyWorkersDevNoIndex(request, assetRes, env);
       }
 
       const mode = (env.WAPPRESS_NOT_FOUND_TYPE || '404').toLowerCase();
       const contentType = (assetRes.headers.get('content-type') || '').toLowerCase();
       if (mode === '404' && contentType.includes('text/html')) {
-        return assetRes;
+        return applyWorkersDevNoIndex(request, assetRes, env);
       }
 
-      return await handleNotFound(request, env);
+      return applyWorkersDevNoIndex(request, await handleNotFound(request, env), env);
     } catch (e) {
       try {
-        return await handleNotFound(request, env);
+        return applyWorkersDevNoIndex(request, await handleNotFound(request, env), env);
       } catch (_) {
-        return new Response('Not Found', { status: 404 });
+        return applyWorkersDevNoIndex(request, new Response('Not Found', { status: 404 }), env);
       }
     }
   }

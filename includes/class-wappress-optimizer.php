@@ -660,88 +660,126 @@ class WapPress_Optimizer {
     }
 
     // =========================================================================
-    // CACHE HEADERS FILE
+    // CACHE & SEO HEADERS FILE
     // =========================================================================
 
     /**
-     * Generate Cloudflare _headers file with Cache-Control rules.
+     * Build Cloudflare _headers rules that send X-Robots-Tag: noindex, nofollow
+     * exclusively on *.workers.dev URLs without affecting custom domains.
+     *
+     * @return string
+     */
+    public static function get_workers_dev_noindex_headers() {
+        return '# Prevent search engine indexing on *.workers.dev URLs (protects custom domain SEO)' . "\n"
+            . 'https://:project.:subdomain.workers.dev/*' . "\n"
+            . '  X-Robots-Tag: noindex, nofollow' . "\n"
+            . "\n"
+            . 'https://:worker.workers.dev/*' . "\n"
+            . '  X-Robots-Tag: noindex, nofollow' . "\n";
+    }
+
+    /**
+     * Generate Cloudflare _headers file with Cache-Control and/or *.workers.dev noindex rules.
      *
      * @return bool
      */
     public function export_headers_file() {
-        if (!get_option('wappress_cache_headers_enabled', 1)) {
+        $cache_enabled   = (bool) get_option('wappress_cache_headers_enabled', 1);
+        $noindex_workers = (bool) get_option('wappress_noindex_workers_dev', 1);
+        $path            = $this->export_dir . '/_headers';
+
+        if (!$cache_enabled && !$noindex_workers) {
+            if (file_exists($path)) {
+                wp_delete_file($path);
+            }
             return false;
         }
 
-        $rules = '# HTML pages — revalidate every 60 seconds, allow stale for up to 24h while revalidating' . "\n"
-            . '/*.html' . "\n"
-            . '  Cache-Control: public, max-age=60, stale-while-revalidate=86400' . "\n"
-            . "\n"
-            . '/' . "\n"
-            . '  Cache-Control: public, max-age=60, stale-while-revalidate=86400' . "\n"
-            . "\n"
-            . '# JavaScript — 1 year' . "\n"
-            . '/*.js' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . "\n"
-            . '# CSS — 1 year' . "\n"
-            . '/*.css' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . "\n"
-            . '# Images — 1 year' . "\n"
-            . '/*.jpg' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . '/*.jpeg' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . '/*.png' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . '/*.gif' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . '/*.webp' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . '/*.avif' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . '/*.svg' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . '/*.ico' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . "\n"
-            . '# Fonts — 1 year + CORS' . "\n"
-            . '/*.woff' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . '  Access-Control-Allow-Origin: *' . "\n"
-            . '/*.woff2' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . '  Access-Control-Allow-Origin: *' . "\n"
-            . '/*.ttf' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . '  Access-Control-Allow-Origin: *' . "\n"
-            . '/*.otf' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . '  Access-Control-Allow-Origin: *' . "\n"
-            . '/*.eot' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . '  Access-Control-Allow-Origin: *' . "\n"
-            . "\n"
-            . '# Cached external assets — 1 year' . "\n"
-            . '/external-assets/*' . "\n"
-            . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
-            . '  Access-Control-Allow-Origin: *' . "\n"
-            . "\n"
-            . '# JSON/XML data files — 1 hour' . "\n"
-            . '/*.json' . "\n"
-            . '  Cache-Control: public, max-age=3600' . "\n"
-            . '/*.xml' . "\n"
-            . '  Cache-Control: public, max-age=3600' . "\n";
+        $sections = [];
 
-        $path = $this->export_dir . '/_headers';
+        if ($noindex_workers) {
+            $sections[] = rtrim(self::get_workers_dev_noindex_headers());
+        }
+
+        if ($cache_enabled) {
+            $sections[] = '# HTML pages — revalidate every 60 seconds, allow stale for up to 24h while revalidating' . "\n"
+                . '/*.html' . "\n"
+                . '  Cache-Control: public, max-age=60, stale-while-revalidate=86400' . "\n"
+                . "\n"
+                . '/' . "\n"
+                . '  Cache-Control: public, max-age=60, stale-while-revalidate=86400' . "\n"
+                . "\n"
+                . '# JavaScript — 1 year' . "\n"
+                . '/*.js' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . "\n"
+                . '# CSS — 1 year' . "\n"
+                . '/*.css' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . "\n"
+                . '# Images — 1 year' . "\n"
+                . '/*.jpg' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . '/*.jpeg' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . '/*.png' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . '/*.gif' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . '/*.webp' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . '/*.avif' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . '/*.svg' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . '/*.ico' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . "\n"
+                . '# Fonts — 1 year + CORS' . "\n"
+                . '/*.woff' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . '  Access-Control-Allow-Origin: *' . "\n"
+                . '/*.woff2' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . '  Access-Control-Allow-Origin: *' . "\n"
+                . '/*.ttf' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . '  Access-Control-Allow-Origin: *' . "\n"
+                . '/*.otf' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . '  Access-Control-Allow-Origin: *' . "\n"
+                . '/*.eot' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . '  Access-Control-Allow-Origin: *' . "\n"
+                . "\n"
+                . '# Cached external assets — 1 year' . "\n"
+                . '/external-assets/*' . "\n"
+                . '  Cache-Control: public, max-age=31536000, immutable' . "\n"
+                . '  Access-Control-Allow-Origin: *' . "\n"
+                . "\n"
+                . '# JSON/XML data files — 1 hour' . "\n"
+                . '/*.json' . "\n"
+                . '  Cache-Control: public, max-age=3600' . "\n"
+                . '/*.xml' . "\n"
+                . '  Cache-Control: public, max-age=3600';
+        }
+
+        $rules = implode("\n\n", $sections) . "\n";
 
         if (file_put_contents($path, $rules) === false) {
             $this->log('warning', 'Failed to write _headers file');
             return false;
         }
 
-        $this->log('success', 'Created: _headers (Cache-Control rules for static assets)');
+        $features = [];
+        if ($noindex_workers) {
+            $features[] = '*.workers.dev X-Robots-Tag: noindex, nofollow';
+        }
+        if ($cache_enabled) {
+            $features[] = 'Cache-Control rules for static assets';
+        }
+
+        $this->log('success', 'Created: _headers (' . implode(' + ', $features) . ')');
         return true;
     }
 

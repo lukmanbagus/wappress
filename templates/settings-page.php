@@ -20,6 +20,7 @@ $wappress_settings_nav = [
     ['id' => 'section-auto-deploy',    'label' => 'Auto Deploy',          'icon' => 'sync'],
     ['id' => 'section-static-forms',   'label' => 'Static Forms',         'icon' => 'mail'],
     ['id' => 'section-not-found',      'label' => 'Not Found Redirect',   'icon' => 'error_outline'],
+    ['id' => 'section-workers-seo',    'label' => 'Workers.dev SEO',      'icon' => 'visibility_off'],
     ['id' => 'section-minify',         'label' => 'Minify HTML',          'icon' => 'compress'],
     ['id' => 'section-async-css',      'label' => 'Async CSS',            'icon' => 'style'],
     ['id' => 'section-google-fonts',   'label' => 'Google Fonts',         'icon' => 'font_download'],
@@ -349,6 +350,22 @@ $wappress_settings_nav = [
                                 ]); ?>
                                 <p class="text-xs text-slate-500 mt-2">Used only when Redirect Target is set to Specific page.</p>
                             </div>
+                        </div>
+                    </section>
+
+                    <!-- WORKERS.DEV SEO PROTECTION -->
+                    <section id="section-workers-seo" class="bg-white rounded-2xl p-8 shadow-sm border border-slate-200 scroll-mt-8">
+                        <h3 class="text-lg font-bold">SEO Protection (<code class="bg-slate-100 px-1 rounded text-base">*.workers.dev</code>)</h3>
+                        <p class="text-sm text-slate-500 mb-6">Prevent search engines from indexing your default <code class="bg-slate-100 px-1 rounded">*.workers.dev</code> subdomain so it never competes with or duplicates your custom domain in search results.</p>
+                        <label class="flex items-start gap-3 rounded-lg border border-slate-100 bg-slate-50 px-5 py-4">
+                            <input type="checkbox" name="wappress_noindex_workers_dev" value="1" class="!mt-1 !rounded !border-slate-300 !text-[#07A3FF] checked:!ring-[#07A3FF]" <?php checked(get_option('wappress_noindex_workers_dev', 1), 1); ?>>
+                            <span class="flex-1">
+                                <span class="block font-semibold text-slate-800">Add <code class="bg-slate-200 px-1 rounded">X-Robots-Tag: noindex, nofollow</code> on <code class="bg-slate-200 px-1 rounded">*.workers.dev</code></span>
+                                <span class="block text-xs text-slate-500 mt-1">Applied at Cloudflare Edge via Static Assets <code class="bg-slate-200 px-1 rounded">_headers</code> config and Worker script fallback for all <code class="bg-slate-200 px-1 rounded">*.workers.dev</code> requests. Your custom domain remains 100% indexable.</span>
+                            </span>
+                        </label>
+                        <div class="mt-4 bg-sky-50 border border-sky-200 rounded-lg p-4">
+                            <p class="text-sm text-sky-800"><span class="font-bold">Why HTTP Header instead of robots.txt?</span> Google recommends using <code class="bg-sky-100 px-1 rounded">X-Robots-Tag: noindex</code> without blocking via <code class="bg-sky-100 px-1 rounded">robots.txt</code> so crawlers can read the directive and cleanly drop any previously indexed <code class="bg-sky-100 px-1 rounded">*.workers.dev</code> URLs.</p>
                         </div>
                     </section>
 

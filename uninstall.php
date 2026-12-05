@@ -48,6 +48,7 @@ $wappress_options = [
     'wappress_youtube_lazy_enabled',
     'wappress_cls_optimize_enabled',
     'wappress_cache_headers_enabled',
+    'wappress_noindex_workers_dev',
     'wappress_custom_asset_paths',
     // Static Forms options
     'wappress_forms_enabled',

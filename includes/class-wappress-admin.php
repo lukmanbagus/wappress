@@ -88,6 +88,7 @@ class WapPress_Admin {
         register_setting('wappress_settings', 'wappress_youtube_lazy_enabled', ['default' => 0, 'sanitize_callback' => 'intval']);
         register_setting('wappress_settings', 'wappress_cls_optimize_enabled', ['default' => 1, 'sanitize_callback' => 'intval']);
         register_setting('wappress_settings', 'wappress_cache_headers_enabled', ['default' => 1, 'sanitize_callback' => 'intval']);
+        register_setting('wappress_settings', 'wappress_noindex_workers_dev', ['default' => 1, 'sanitize_callback' => 'intval']);
         register_setting('wappress_settings', 'wappress_custom_asset_paths', ['default' => '', 'sanitize_callback' => 'sanitize_textarea_field']);
         register_setting('wappress_settings', 'wappress_external_cache_enabled', ['default' => 1, 'sanitize_callback' => 'intval']);
         register_setting('wappress_settings', 'wappress_external_cache_domains', ['default' => '', 'sanitize_callback' => 'sanitize_textarea_field']);
@@ -212,6 +213,7 @@ class WapPress_Admin {
             update_option('wappress_youtube_lazy_enabled', isset($_POST['wappress_youtube_lazy_enabled']) ? 1 : 0);
             update_option('wappress_cls_optimize_enabled', isset($_POST['wappress_cls_optimize_enabled']) ? 1 : 0);
             update_option('wappress_cache_headers_enabled', isset($_POST['wappress_cache_headers_enabled']) ? 1 : 0);
+            update_option('wappress_noindex_workers_dev', isset($_POST['wappress_noindex_workers_dev']) ? 1 : 0);
 
             // Static Forms settings.
             update_option('wappress_forms_enabled', isset($_POST['wappress_forms_enabled']) ? 1 : 0);
