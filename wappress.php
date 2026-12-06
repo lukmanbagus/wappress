@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WapPress
  * Description: Export WordPress pages as static HTML and deploy directly to Cloudflare Workers Static Assets with an automated setup wizard.
- * Version: 0.2.2
+ * Version: 0.3.0
  * Author: Lukman Bagus
  * Author URI: https://lukmanbagus.com
  * License: GPL v2
@@ -11,7 +11,7 @@
 
 defined('ABSPATH') || exit;
 
-define('WAPPRESS_VERSION', '0.2.2');
+define('WAPPRESS_VERSION', '0.3.0');
 define('WAPPRESS_PLUGIN_FILE', __FILE__);
 define('WAPPRESS_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('WAPPRESS_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -22,6 +22,7 @@ require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-forms.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-multilingual.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-cloudflare.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-exporter.php';
+require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-mcp.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-admin.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-updater.php';
 
@@ -55,6 +56,7 @@ register_activation_hook(__FILE__, function () {
     add_option('wappress_defer_js_enabled', 0);
     add_option('wappress_cookie_consent_enabled', 0);
     add_option('wappress_youtube_lazy_enabled', 0);
+    add_option('wappress_mcp_enabled', 0);
 });
 
 register_deactivation_hook(__FILE__, function () {
@@ -85,6 +87,9 @@ class WapPress {
     /** @var WapPress_Exporter */
     private $exporter;
 
+    /** @var WapPress_MCP */
+    private $mcp;
+
     /** @var WapPress_Admin */
     private $admin;
 
@@ -113,6 +118,7 @@ class WapPress {
         $this->multilingual = new WapPress_Multilingual($log_callback);
         $this->cloudflare   = new WapPress_Cloudflare(WAPPRESS_PLUGIN_DIR, $log_callback, $this->forms);
         $this->exporter     = new WapPress_Exporter($this->optimizer, $this->cloudflare, $log_callback, $this->forms, $this->multilingual);
+        $this->mcp          = new WapPress_MCP($this);
         $this->admin        = new WapPress_Admin($this);
         $this->updater      = new WapPress_Updater(WAPPRESS_PLUGIN_FILE, WAPPRESS_VERSION);
     }
@@ -195,6 +201,13 @@ class WapPress {
      */
     public function exporter() {
         return $this->exporter;
+    }
+
+    /**
+     * @return WapPress_MCP
+     */
+    public function mcp() {
+        return $this->mcp;
     }
 
     /**

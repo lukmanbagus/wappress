@@ -2,6 +2,17 @@
 
 All notable changes to **WapPress** are documented in this file.
 
+## [v0.3.0] - 2026-12-06
+
+### Added
+- **Built-in MCP (Model Context Protocol) Server (`WapPress_MCP`):** Exposes a Streamable HTTP JSON-RPC 2.0 MCP endpoint at `/wp-json/wappress/v1/mcp` (supporting protocol versions `2025-06-18`, `2025-03-26`, and `2024-11-05`) so AI agents (Claude Desktop, Claude Code, Cursor, Antigravity, VS Code, Windsurf, etc.) can inspect, configure, export, and deploy WapPress sites directly.
+- **Dual MCP Authentication:** Opt-in (disabled by default via `wappress_mcp_enabled`) with support for both dedicated **WapPress MCP Bearer Tokens** (`Authorization: Bearer wpmcp_...` or `X-WapPress-Token`, stored as a SHA-256 hash) and **WordPress Administrator Application Passwords** (HTTP Basic Auth for `manage_options`).
+- **12 MCP Tools, 3 Resources & 2 Prompts:**
+  - Tools: `wappress_get_status`, `wappress_get_settings`, `wappress_update_settings`, `wappress_list_exportable_content`, `wappress_export_static`, `wappress_deploy`, `wappress_deploy_post`, `wappress_get_deploy_logs`, `wappress_list_cloudflare_projects`, `wappress_attach_custom_domain`, `wappress_test_form_email`, and `wappress_get_headers_preview` (with all sensitive API secrets redacted).
+  - Resources: `wappress://status`, `wappress://settings`, `wappress://deploy-logs`.
+  - Prompts: `deploy-and-verify`, `audit-seo-and-performance`.
+- **Settings UI for MCP Server (AI):** Added a dedicated **Settings → MCP Server (AI)** section with an enable toggle, one-click endpoint URL copy, Generate/Regenerate/Revoke Bearer Token actions (shown once on creation), and a ready-to-paste JSON client config snippet.
+
 ## [v0.2.2] - 2026-12-05
 
 ### Added

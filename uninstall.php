@@ -65,6 +65,10 @@ $wappress_options = [
     'wappress_forms_error_message',
     'wappress_forms_turnstile_site_key',
     'wappress_forms_turnstile_secret',
+    // MCP Server options
+    'wappress_mcp_enabled',
+    'wappress_mcp_token_hash',
+    'wappress_mcp_token_prefix',
     // Legacy options from older versions
     'wappress_pro_license',
     'wappress_license_key',

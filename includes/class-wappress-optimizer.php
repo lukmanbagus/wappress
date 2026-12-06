@@ -679,20 +679,16 @@ class WapPress_Optimizer {
     }
 
     /**
-     * Generate Cloudflare _headers file with Cache-Control and/or *.workers.dev noindex rules.
+     * Build the full Cloudflare _headers content based on current plugin settings.
      *
-     * @return bool
+     * @return string Empty string when both cache headers and workers.dev noindex are disabled.
      */
-    public function export_headers_file() {
+    public static function build_headers_content() {
         $cache_enabled   = (bool) get_option('wappress_cache_headers_enabled', 1);
         $noindex_workers = (bool) get_option('wappress_noindex_workers_dev', 1);
-        $path            = $this->export_dir . '/_headers';
 
         if (!$cache_enabled && !$noindex_workers) {
-            if (file_exists($path)) {
-                wp_delete_file($path);
-            }
-            return false;
+            return '';
         }
 
         $sections = [];
@@ -764,7 +760,26 @@ class WapPress_Optimizer {
                 . '  Cache-Control: public, max-age=3600';
         }
 
-        $rules = implode("\n\n", $sections) . "\n";
+        return implode("\n\n", $sections) . "\n";
+    }
+
+    /**
+     * Generate Cloudflare _headers file with Cache-Control and/or *.workers.dev noindex rules.
+     *
+     * @return bool
+     */
+    public function export_headers_file() {
+        $cache_enabled   = (bool) get_option('wappress_cache_headers_enabled', 1);
+        $noindex_workers = (bool) get_option('wappress_noindex_workers_dev', 1);
+        $path            = $this->export_dir . '/_headers';
+        $rules           = self::build_headers_content();
+
+        if ($rules === '') {
+            if (file_exists($path)) {
+                wp_delete_file($path);
+            }
+            return false;
+        }
 
         if (file_put_contents($path, $rules) === false) {
             $this->log('warning', 'Failed to write _headers file');

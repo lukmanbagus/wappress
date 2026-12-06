@@ -1048,6 +1048,139 @@ jQuery(document).ready(function($) {
         });
     });
 
+    // ─── MCP Server Token & Copy Helpers ─────────────────────────────
+    function buildMcpConfigSnippet(endpoint, token) {
+        return JSON.stringify({
+            mcpServers: {
+                wappress: {
+                    url: endpoint || (wappressAjax.mcpEndpointUrl || ''),
+                    headers: {
+                        Authorization: 'Bearer ' + (token || 'YOUR_WAPPRESS_MCP_TOKEN')
+                    }
+                }
+            }
+        }, null, 2);
+    }
+
+    function copyTextToClipboard(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+            return navigator.clipboard.writeText(text);
+        }
+        return new Promise(function(resolve, reject) {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            try {
+                var ok = document.execCommand('copy');
+                document.body.removeChild(ta);
+                if (ok) { resolve(); } else { reject(new Error('Copy failed')); }
+            } catch (err) {
+                document.body.removeChild(ta);
+                reject(err);
+            }
+        });
+    }
+
+    $(document).on('click', '.wappress-copy-btn', function() {
+        var $btn = $(this);
+        var selector = $btn.data('copy-target');
+        var $target = $(selector);
+        if (!$target.length) {
+            return;
+        }
+        var text = $target.is('input, textarea') ? String($target.val() || '') : String($target.text() || '');
+        if (!text) {
+            return;
+        }
+
+        copyTextToClipboard(text).then(function() {
+            wappressToast('Copied to clipboard!', 'success');
+        }).catch(function() {
+            wappressToast('Could not copy automatically. Please copy manually.', 'warning');
+        });
+    });
+
+    $('#wappress-mcp-generate-token-btn').on('click', function() {
+        var $btn = $(this);
+        var origHtml = $btn.html();
+        $btn.prop('disabled', true).text('Generating...');
+
+        $.ajax({
+            url: wappressAjax.ajaxurl,
+            type: 'POST',
+            data: {
+                action: 'wappress_generate_mcp_token',
+                nonce: wappressAjax.nonce
+            },
+            success: function(response) {
+                if (response && response.success && response.data) {
+                    var token = response.data.token || '';
+                    var masked = response.data.masked || '';
+                    var endpoint = response.data.endpoint || $('#wappress_mcp_endpoint').val() || '';
+
+                    $('#wappress-mcp-token-status').text(masked);
+                    $('#wappress-mcp-new-token-input').val(token);
+                    $('#wappress-mcp-new-token-box').removeClass('hidden');
+                    $('#wappress-mcp-revoke-token-btn').removeClass('hidden');
+                    $('#wappress-mcp-config-snippet').text(buildMcpConfigSnippet(endpoint, token));
+                    wappressToast(response.data.message || 'MCP Bearer token generated!', 'success');
+                } else {
+                    var msg = (response && response.data && response.data.message) ? response.data.message : 'Failed to generate MCP token.';
+                    wappressToast(msg, 'error');
+                }
+            },
+            error: function() {
+                wappressToast('Network error while generating MCP token.', 'error');
+            },
+            complete: function() {
+                $btn.prop('disabled', false).html(origHtml);
+                $('#wappress-mcp-generate-label').text('Regenerate Token');
+            }
+        });
+    });
+
+    $('#wappress-mcp-revoke-token-btn').on('click', function() {
+        var $btn = $(this);
+        if (!window.confirm('Revoke the active WapPress MCP Bearer token? Connected AI agents using this token will lose access immediately.')) {
+            return;
+        }
+        $btn.prop('disabled', true).text('Revoking...');
+
+        $.ajax({
+            url: wappressAjax.ajaxurl,
+            type: 'POST',
+            data: {
+                action: 'wappress_revoke_mcp_token',
+                nonce: wappressAjax.nonce
+            },
+            success: function(response) {
+                if (response && response.success) {
+                    var endpoint = (response.data && response.data.endpoint) || $('#wappress_mcp_endpoint').val() || '';
+                    $('#wappress-mcp-token-status').text('Not generated');
+                    $('#wappress-mcp-new-token-input').val('');
+                    $('#wappress-mcp-new-token-box').addClass('hidden');
+                    $('#wappress-mcp-revoke-token-btn').addClass('hidden');
+                    $('#wappress-mcp-generate-label').text('Generate Token');
+                    $('#wappress-mcp-config-snippet').text(buildMcpConfigSnippet(endpoint, ''));
+                    wappressToast((response.data && response.data.message) || 'MCP Bearer token revoked.', 'success');
+                } else {
+                    var msg = (response && response.data && response.data.message) ? response.data.message : 'Failed to revoke MCP token.';
+                    wappressToast(msg, 'error');
+                }
+            },
+            error: function() {
+                wappressToast('Network error while revoking MCP token.', 'error');
+            },
+            complete: function() {
+                $btn.prop('disabled', false).text('Revoke');
+            }
+        });
+    });
+
     window.closeTerminal = closeTerminal;
     window.openTerminal = openTerminal;
 

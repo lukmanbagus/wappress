@@ -33,6 +33,8 @@ class WapPress_Admin {
         add_action('wp_ajax_wappress_update_token', [$this, 'ajax_update_token']);
         add_action('wp_ajax_wappress_get_cloudflare_projects', [$this, 'ajax_get_cloudflare_projects']);
         add_action('wp_ajax_wappress_test_form_email', [$this, 'ajax_test_form_email']);
+        add_action('wp_ajax_wappress_generate_mcp_token', [$this, 'ajax_generate_mcp_token']);
+        add_action('wp_ajax_wappress_revoke_mcp_token', [$this, 'ajax_revoke_mcp_token']);
 
         // Auto-deploy hook.
         add_action('save_post', [$this, 'trigger_on_post_save'], 20, 3);
@@ -108,6 +110,9 @@ class WapPress_Admin {
         register_setting('wappress_settings', 'wappress_forms_error_message', ['default' => 'Sorry, something went wrong. Please try again.', 'sanitize_callback' => 'sanitize_text_field']);
         register_setting('wappress_settings', 'wappress_forms_turnstile_site_key', ['default' => '', 'sanitize_callback' => 'sanitize_text_field']);
         register_setting('wappress_settings', 'wappress_forms_turnstile_secret', ['default' => '', 'sanitize_callback' => 'sanitize_text_field']);
+
+        // MCP Server settings.
+        register_setting('wappress_settings', 'wappress_mcp_enabled', ['default' => 0, 'sanitize_callback' => 'intval']);
     }
 
     public function enqueue_scripts($hook) {
@@ -138,6 +143,7 @@ class WapPress_Admin {
             'cloudflarePreviewUrl'   => $preview_url,
             'cloudflareUrl'          => $live_url,
             'customDomain'           => $custom_domain,
+            'mcpEndpointUrl'         => WapPress_MCP::get_endpoint_url(),
         ]);
     }
 
@@ -266,6 +272,9 @@ class WapPress_Admin {
             if ($turnstile_secret !== '') {
                 update_option('wappress_forms_turnstile_secret', $turnstile_secret);
             }
+
+            // MCP Server settings.
+            update_option('wappress_mcp_enabled', isset($_POST['wappress_mcp_enabled']) ? 1 : 0);
 
             echo wp_kses(
                 '<div class="notice notice-success is-dismissible"><p>All settings saved!</p></div>',
@@ -538,5 +547,37 @@ class WapPress_Admin {
         } catch (Exception $e) {
             wp_send_json_error(['message' => $e->getMessage()]);
         }
+    }
+
+    public function ajax_generate_mcp_token() {
+        if (!current_user_can('manage_options')) {
+            wp_send_json_error(['message' => 'Permission denied']);
+        }
+        check_ajax_referer('wappress_nonce', 'nonce', true);
+
+        try {
+            $generated = WapPress_MCP::generate_token();
+            wp_send_json_success([
+                'message'  => 'New MCP Bearer token generated. Copy it now — it will only be shown once.',
+                'token'    => $generated['token'],
+                'masked'   => $generated['masked'],
+                'endpoint' => WapPress_MCP::get_endpoint_url(),
+            ]);
+        } catch (Exception $e) {
+            wp_send_json_error(['message' => $e->getMessage()]);
+        }
+    }
+
+    public function ajax_revoke_mcp_token() {
+        if (!current_user_can('manage_options')) {
+            wp_send_json_error(['message' => 'Permission denied']);
+        }
+        check_ajax_referer('wappress_nonce', 'nonce', true);
+
+        WapPress_MCP::revoke_token();
+        wp_send_json_success([
+            'message'  => 'MCP Bearer token revoked.',
+            'endpoint' => WapPress_MCP::get_endpoint_url(),
+        ]);
     }
 }

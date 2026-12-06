@@ -18,6 +18,7 @@ $wappress_settings_nav = [
     ['id' => 'section-config',         'label' => 'Configuration',        'icon' => 'settings'],
     ['id' => 'section-token',          'label' => 'Token',                'icon' => 'key'],
     ['id' => 'section-auto-deploy',    'label' => 'Auto Deploy',          'icon' => 'sync'],
+    ['id' => 'section-mcp-server',     'label' => 'MCP Server (AI)',      'icon' => 'smart_toy'],
     ['id' => 'section-static-forms',   'label' => 'Static Forms',         'icon' => 'mail'],
     ['id' => 'section-not-found',      'label' => 'Not Found Redirect',   'icon' => 'error_outline'],
     ['id' => 'section-workers-seo',    'label' => 'Workers.dev SEO',      'icon' => 'visibility_off'],
@@ -167,6 +168,128 @@ $wappress_settings_nav = [
                                 <span class="block text-xs text-slate-500 mt-1">Default is manual deploy via "Push to Live".</span>
                             </span>
                         </label>
+                    </section>
+
+                    <?php
+                    $wappress_mcp_enabled      = WapPress_MCP::is_enabled() ? 1 : 0;
+                    $wappress_mcp_endpoint     = WapPress_MCP::get_endpoint_url();
+                    $wappress_mcp_has_token    = WapPress_MCP::has_token();
+                    $wappress_mcp_masked_token = WapPress_MCP::get_masked_token();
+                    $wappress_mcp_config_json  = wp_json_encode(
+                        [
+                            'mcpServers' => [
+                                'wappress' => [
+                                    'url'     => $wappress_mcp_endpoint,
+                                    'headers' => [
+                                        'Authorization' => 'Bearer YOUR_WAPPRESS_MCP_TOKEN',
+                                    ],
+                                ],
+                            ],
+                        ],
+                        JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES
+                    );
+                    $wappress_mcp_tools_list = [
+                        'wappress_get_status',
+                        'wappress_get_settings',
+                        'wappress_update_settings',
+                        'wappress_list_exportable_content',
+                        'wappress_export_static',
+                        'wappress_deploy',
+                        'wappress_deploy_post',
+                        'wappress_get_deploy_logs',
+                        'wappress_list_cloudflare_projects',
+                        'wappress_attach_custom_domain',
+                        'wappress_test_form_email',
+                        'wappress_get_headers_preview',
+                    ];
+                    ?>
+                    <!-- MCP SERVER (AI AGENTS) -->
+                    <section id="section-mcp-server" class="bg-white rounded-2xl p-8 shadow-sm border border-slate-200 scroll-mt-8">
+                        <h3 class="text-lg font-bold">MCP Server (AI Agent Integration)</h3>
+                        <p class="text-sm text-slate-500 mb-6">Expose a Streamable HTTP <strong>Model Context Protocol (MCP)</strong> server so AI agents (Claude, Cursor, Antigravity, VS Code, Windsurf) can inspect status, update settings, export static HTML, and deploy to Cloudflare Workers.</p>
+
+                        <div class="space-y-5">
+                            <label class="flex items-start gap-3 rounded-lg border border-slate-100 bg-slate-50 px-5 py-4">
+                                <input type="checkbox" name="wappress_mcp_enabled" value="1" class="!mt-1 !rounded !border-slate-300 !text-[#07A3FF] checked:!ring-[#07A3FF]" <?php checked($wappress_mcp_enabled, 1); ?>>
+                                <span class="flex-1">
+                                    <span class="block font-semibold text-slate-800">Enable WapPress MCP Server</span>
+                                    <span class="block text-xs text-slate-500 mt-1">Activates the JSON-RPC 2.0 MCP endpoint. Supports both WapPress MCP Bearer Token and WordPress Administrator Application Passwords.</span>
+                                </span>
+                            </label>
+
+                            <!-- Endpoint URL -->
+                            <div>
+                                <label for="wappress_mcp_endpoint" class="block text-xs font-bold text-slate-700 mb-2">MCP Endpoint URL (Streamable HTTP)</label>
+                                <div class="flex flex-col sm:flex-row gap-2">
+                                    <input type="text" id="wappress_mcp_endpoint" readonly value="<?php echo esc_attr($wappress_mcp_endpoint); ?>"
+                                           class="!w-full !max-w-none !rounded-lg !border !border-slate-200 !bg-slate-50 !px-4 !py-3 !text-xs !font-mono !leading-tight">
+                                    <button type="button" class="wappress-copy-btn px-4 py-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition-colors inline-flex items-center justify-center gap-1.5 shrink-0" data-copy-target="#wappress_mcp_endpoint">
+                                        <span class="material-symbols-outlined text-sm">content_copy</span>
+                                        Copy URL
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- Bearer Token Management -->
+                            <div class="rounded-lg border border-slate-100 bg-slate-50 p-5 space-y-4">
+                                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                    <div>
+                                        <div class="text-xs font-bold uppercase tracking-widest text-slate-400">WapPress MCP Bearer Token</div>
+                                        <div id="wappress-mcp-token-status" class="text-sm font-semibold text-slate-800 mt-1 font-mono">
+                                            <?php echo esc_html($wappress_mcp_has_token ? $wappress_mcp_masked_token : 'Not generated'); ?>
+                                        </div>
+                                        <p class="text-xs text-slate-500 mt-1">Stored securely as a SHA-256 hash. You can also authenticate with a WordPress Administrator Application Password (HTTP Basic Auth).</p>
+                                    </div>
+                                    <div class="flex items-center gap-2 shrink-0">
+                                        <button type="button" id="wappress-mcp-generate-token-btn"
+                                                class="px-4 py-2.5 rounded-lg bg-[#07A3FF] text-white font-bold text-xs hover:bg-[#068FE0] transition-colors inline-flex items-center gap-1.5">
+                                            <span class="material-symbols-outlined text-sm">key</span>
+                                            <span id="wappress-mcp-generate-label"><?php echo esc_html($wappress_mcp_has_token ? 'Regenerate Token' : 'Generate Token'); ?></span>
+                                        </button>
+                                        <button type="button" id="wappress-mcp-revoke-token-btn"
+                                                class="<?php echo $wappress_mcp_has_token ? '' : 'hidden'; ?> px-4 py-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold text-xs transition-colors">
+                                            Revoke
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- One-time revealed token -->
+                                <div id="wappress-mcp-new-token-box" class="hidden rounded-lg border border-amber-200 bg-amber-50 p-4 space-y-2">
+                                    <div class="text-xs font-bold text-amber-900">Copy your new MCP Bearer Token now — it will not be shown again:</div>
+                                    <div class="flex flex-col sm:flex-row gap-2">
+                                        <input type="text" id="wappress-mcp-new-token-input" readonly value=""
+                                               class="!w-full !max-w-none !rounded-lg !border !border-amber-200 !bg-white !px-3.5 !py-2.5 !text-xs !font-mono">
+                                        <button type="button" class="wappress-copy-btn px-4 py-2 rounded-lg border border-amber-200 bg-white hover:bg-amber-100 text-amber-900 font-semibold text-xs transition-colors inline-flex items-center justify-center gap-1.5 shrink-0" data-copy-target="#wappress-mcp-new-token-input">
+                                            <span class="material-symbols-outlined text-sm">content_copy</span>
+                                            Copy Token
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Client Config JSON Snippet -->
+                            <div class="rounded-lg border border-slate-100 bg-slate-50 p-5 space-y-3">
+                                <div class="flex items-center justify-between gap-3">
+                                    <div class="text-xs font-bold text-slate-700">MCP Client Configuration (JSON)</div>
+                                    <button type="button" class="wappress-copy-btn px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 font-semibold text-xs transition-colors inline-flex items-center gap-1.5" data-copy-target="#wappress-mcp-config-snippet">
+                                        <span class="material-symbols-outlined text-sm">content_copy</span>
+                                        Copy JSON
+                                    </button>
+                                </div>
+                                <pre id="wappress-mcp-config-snippet" class="m-0 overflow-x-auto rounded-lg bg-slate-900 text-slate-100 p-4 text-xs font-mono leading-relaxed"><?php echo esc_html($wappress_mcp_config_json); ?></pre>
+                                <p class="text-xs text-slate-500">Save Settings after enabling MCP Server. If your host strips the <code class="bg-slate-200 px-1 rounded">Authorization</code> header, you can send <code class="bg-slate-200 px-1 rounded">X-WapPress-Token</code> instead.</p>
+                            </div>
+
+                            <!-- Exposed Tools Summary -->
+                            <div class="rounded-lg border border-slate-100 bg-slate-50 px-5 py-4">
+                                <div class="text-xs font-bold text-slate-700 mb-2">Available MCP Tools (<?php echo count($wappress_mcp_tools_list); ?>) + Resources (3) + Prompts (2):</div>
+                                <div class="flex flex-wrap gap-2 text-xs font-mono">
+                                    <?php foreach ($wappress_mcp_tools_list as $wappress_tool_name) : ?>
+                                    <span class="bg-white px-2 py-1 rounded border border-slate-200 text-slate-700"><?php echo esc_html($wappress_tool_name); ?></span>
+                                    <?php endforeach; ?>
+                                </div>
+                            </div>
+                        </div>
                     </section>
 
                     <?php
