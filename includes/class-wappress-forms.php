@@ -773,7 +773,7 @@ async function handleNotFound(request, env) {
   const mode = (env.WAPPRESS_NOT_FOUND_TYPE || '404').toLowerCase();
   const target = env.WAPPRESS_NOT_FOUND_TARGET || '/404.html';
   const url = new URL(request.url);
-  const isAssetExt = /\.(?:js|mjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|json|xml|txt|pdf|mp4|webm|mp3|wav)$/i.test(url.pathname);
+  const isAssetExt = /\.(?:js|mjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|json|xml|txt|pdf|mp4|webm|mp3|wav)$/i.test(url.pathname);
 
   if ((request.method !== 'GET' && request.method !== 'HEAD') || isAssetExt || !env.ASSETS) {
     return new Response('Not Found', { status: 404 });
@@ -831,12 +831,149 @@ function applyWorkersDevNoIndex(request, response, env) {
   });
 }
 
+const R2_IMAGE_EXT_MIME = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  svg: 'image/svg+xml',
+  ico: 'image/x-icon',
+  bmp: 'image/bmp',
+};
+
+function getPathExtension(pathname) {
+  const m = String(pathname || '').toLowerCase().match(/\.([a-z0-9]+)$/);
+  return m ? m[1] : '';
+}
+
+function isR2ImagePath(pathname, env) {
+  const ext = getPathExtension(pathname);
+  if (!ext) return false;
+  if (env && env.WAPPRESS_R2_EXTENSIONS) {
+    const allowed = String(env.WAPPRESS_R2_EXTENSIONS).toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
+    return allowed.includes(ext);
+  }
+  return Boolean(R2_IMAGE_EXT_MIME[ext]);
+}
+
+function getR2ObjectKey(pathname, prefix) {
+  let cleanPath = String(pathname || '');
+  try {
+    cleanPath = decodeURIComponent(cleanPath);
+  } catch (_) {}
+  cleanPath = cleanPath.replace(/^\/+/, '');
+  if (!cleanPath || cleanPath.includes('..')) {
+    return '';
+  }
+  const cleanPrefix = String(prefix || '').replace(/^\/+|\/+$/g, '');
+  return cleanPrefix ? `${cleanPrefix}/${cleanPath}` : cleanPath;
+}
+
+function weakEtagMatches(ifNoneMatch, etag) {
+  if (!ifNoneMatch || !etag) return false;
+  if (ifNoneMatch.trim() === '*') return true;
+  const normalize = (v) => v.trim().replace(/^W\//i, '');
+  const target = normalize(etag);
+  return ifNoneMatch.split(',').some((tag) => normalize(tag) === target);
+}
+
+async function serveFromR2(request, env, ctx) {
+  if (!env.WAPPRESS_R2 || env.WAPPRESS_R2_ENABLED !== '1') {
+    return null;
+  }
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return null;
+  }
+
+  const url = new URL(request.url);
+  if (!isR2ImagePath(url.pathname, env)) {
+    return null;
+  }
+
+  const key = getR2ObjectKey(url.pathname, env.WAPPRESS_R2_PREFIX);
+  if (!key) {
+    return null;
+  }
+
+  const cache = (typeof caches !== 'undefined' && caches.default) ? caches.default : null;
+  const cacheKey = new Request(url.toString(), { method: 'GET' });
+  const ifNoneMatch = request.headers.get('If-None-Match');
+
+  if (cache && request.method === 'GET') {
+    const cached = await cache.match(cacheKey);
+    if (cached) {
+      if (ifNoneMatch && weakEtagMatches(ifNoneMatch, cached.headers.get('etag'))) {
+        return new Response(null, { status: 304, headers: new Headers(cached.headers) });
+      }
+      return cached;
+    }
+  }
+
+  const object = request.method === 'HEAD'
+    ? await env.WAPPRESS_R2.head(key)
+    : await env.WAPPRESS_R2.get(key);
+
+  if (object === null) {
+    return null;
+  }
+
+  const headers = new Headers();
+  if (typeof object.writeHttpMetadata === 'function') {
+    object.writeHttpMetadata(headers);
+  }
+  if (!headers.has('Content-Type')) {
+    const ext = getPathExtension(url.pathname);
+    headers.set('Content-Type', R2_IMAGE_EXT_MIME[ext] || 'application/octet-stream');
+  }
+  if (object.httpEtag) {
+    headers.set('ETag', object.httpEtag);
+  }
+  if (!headers.has('Cache-Control')) {
+    headers.set(
+      'Cache-Control',
+      env.WAPPRESS_CACHE_HEADERS === '0'
+        ? 'public, max-age=86400'
+        : 'public, max-age=31536000, immutable'
+    );
+  }
+  if (Number.isFinite(object.size)) {
+    headers.set('Content-Length', String(object.size));
+  }
+  headers.set('X-WapPress-Asset-Source', 'r2');
+
+  if (ifNoneMatch && object.httpEtag && weakEtagMatches(ifNoneMatch, object.httpEtag)) {
+    return new Response(null, { status: 304, headers });
+  }
+
+  if (request.method === 'HEAD') {
+    return new Response(null, { status: 200, headers });
+  }
+
+  const response = new Response(object.body, { status: 200, headers });
+  if (cache && ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  }
+
+  return response;
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (url.pathname === '/_wappress/form') {
       return applyWorkersDevNoIndex(request, await handleFormSubmission(request, env), env);
+    }
+
+    if (env.WAPPRESS_R2 && env.WAPPRESS_R2_ENABLED === '1' && isR2ImagePath(url.pathname, env)) {
+      try {
+        const r2Res = await serveFromR2(request, env, ctx);
+        if (r2Res !== null) {
+          return applyWorkersDevNoIndex(request, r2Res, env);
+        }
+      } catch (_) {}
     }
 
     try {

@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WapPress
  * Description: Export WordPress pages as static HTML and deploy directly to Cloudflare Workers Static Assets with an automated setup wizard.
- * Version: 0.3.0
+ * Version: 0.4.0
  * Author: Lukman Bagus
  * Author URI: https://lukmanbagus.com
  * License: GPL v2
@@ -11,7 +11,7 @@
 
 defined('ABSPATH') || exit;
 
-define('WAPPRESS_VERSION', '0.3.0');
+define('WAPPRESS_VERSION', '0.4.0');
 define('WAPPRESS_PLUGIN_FILE', __FILE__);
 define('WAPPRESS_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('WAPPRESS_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -20,6 +20,7 @@ define('WAPPRESS_SLUG', 'wappress');
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-optimizer.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-forms.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-multilingual.php';
+require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-r2.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-cloudflare.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-exporter.php';
 require_once WAPPRESS_PLUGIN_DIR . 'includes/class-wappress-mcp.php';
@@ -57,6 +58,9 @@ register_activation_hook(__FILE__, function () {
     add_option('wappress_cookie_consent_enabled', 0);
     add_option('wappress_youtube_lazy_enabled', 0);
     add_option('wappress_mcp_enabled', 0);
+    add_option('wappress_r2_enabled', 0);
+    add_option('wappress_r2_auth_mode', 'api_token');
+    add_option('wappress_r2_include_all_uploads', 0);
 });
 
 register_deactivation_hook(__FILE__, function () {
@@ -80,6 +84,9 @@ class WapPress {
 
     /** @var WapPress_Multilingual */
     private $multilingual;
+
+    /** @var WapPress_R2 */
+    private $r2;
 
     /** @var WapPress_Cloudflare */
     private $cloudflare;
@@ -116,8 +123,9 @@ class WapPress {
         $this->optimizer    = new WapPress_Optimizer($export_dir, WAPPRESS_PLUGIN_DIR, $log_callback);
         $this->forms        = new WapPress_Forms($log_callback);
         $this->multilingual = new WapPress_Multilingual($log_callback);
-        $this->cloudflare   = new WapPress_Cloudflare(WAPPRESS_PLUGIN_DIR, $log_callback, $this->forms);
-        $this->exporter     = new WapPress_Exporter($this->optimizer, $this->cloudflare, $log_callback, $this->forms, $this->multilingual);
+        $this->r2           = new WapPress_R2($log_callback);
+        $this->cloudflare   = new WapPress_Cloudflare(WAPPRESS_PLUGIN_DIR, $log_callback, $this->forms, $this->r2);
+        $this->exporter     = new WapPress_Exporter($this->optimizer, $this->cloudflare, $log_callback, $this->forms, $this->multilingual, $this->r2);
         $this->mcp          = new WapPress_MCP($this);
         $this->admin        = new WapPress_Admin($this);
         $this->updater      = new WapPress_Updater(WAPPRESS_PLUGIN_FILE, WAPPRESS_VERSION);
@@ -187,6 +195,13 @@ class WapPress {
      */
     public function multilingual() {
         return $this->multilingual;
+    }
+
+    /**
+     * @return WapPress_R2
+     */
+    public function r2() {
+        return $this->r2;
     }
 
     /**

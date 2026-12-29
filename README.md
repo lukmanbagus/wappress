@@ -48,8 +48,13 @@ Design and manage your content anywhere (including **LocalWP** on your laptop), 
 - **2-Step Automated Setup Wizard** — Connect your Cloudflare API Token and create or select a Worker in seconds.
 - **Direct Upload with Deduplication** — Uses Cloudflare Workers Static Assets 4-step hash-based upload so only changed files are transferred, with automatic exponential-backoff retry on transient `429`/`5xx` errors.
 - **Custom Domain Attachment** — Attach your Cloudflare-managed custom domain directly to the Worker.
-- **One-Click Push to Live or Generate Static Only** — Monitor progress in a real-time deployment terminal with persistent log history.
+- **One-Click Push to Live, Force Sync R2, or Generate Static Only** — Monitor progress in a real-time deployment terminal with persistent log history.
 - **Auto Deploy** — Automatically export and redeploy whenever posts, pages, or CPTs are published or updated.
+- **Cloudflare R2 Image Storage (Same Public URLs)** — Separate all exported image assets (`.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`, `.avif`, `.svg`, `.ico`, `.bmp`) into a Cloudflare R2 bucket while keeping **100% identical public URLs** (`/wp-content/uploads/...`) via Worker `r2_bucket` binding and Cloudflare Edge Cache (`ETag`/`304`, `HEAD`, `Cache-Control`).
+  - Supports both **existing Cloudflare API Token** (REST API) and **R2 S3 API Credentials** (pure-PHP AWS SigV4), plus optional multi-site **Object Key Prefix** and SHA-256 deduplication.
+  - **Zero-Downtime Upgrade Migration:** Uploads all images to R2 *before* switching Workers Static Assets, automatically upgrades first-time Auto Deploy to a full export/sync, and optionally includes all `wp-content/uploads/` Media Library images so existing users never lose an image.
+- **Built-in MCP Server (AI Agent Integration)** — Opt-in Streamable HTTP JSON-RPC 2.0 MCP endpoint (`/wp-json/wappress/v1/mcp`) with 12 tools, 3 resources, and 2 prompts for Claude, Cursor, Antigravity, VS Code, and Windsurf.
+- **SEO Protection for `*.workers.dev`** — Automatically sends `X-Robots-Tag: noindex, nofollow` on `*.workers.dev` URLs while keeping your custom domain 100% indexable.
 - **Native GitHub Auto-Updater** — Receive update notifications and 1-click updates directly inside **WordPress Admin → Plugins**.
 
 ### Dynamic Features on Static Hosting
@@ -85,6 +90,7 @@ Design and manage your content anywhere (including **LocalWP** on your laptop), 
   - `Account → Workers Scripts → Edit`
   - `Account → Account Settings → Read`
   - `Zone → Zone → Read` & `Zone → Workers Routes → Edit` *(required for custom domains)*
+  - `Account → Workers R2 Storage → Edit` *(optional — required for Cloudflare R2 Image Storage in default API Token mode, or use R2 S3 API Credentials instead)*
 
 ---
 
@@ -108,8 +114,10 @@ wappress/
 │   ├── class-wappress-cloudflare.php       # Cloudflare Workers Static Assets API client
 │   ├── class-wappress-exporter.php         # Static HTML, Elementor & asset exporter
 │   ├── class-wappress-forms.php            # Serverless Static Form Handler & Worker script
+│   ├── class-wappress-mcp.php              # Built-in Streamable HTTP MCP Server for AI agents
 │   ├── class-wappress-multilingual.php     # Polylang, WPML & TranslatePress integration
 │   ├── class-wappress-optimizer.php        # Performance & asset optimizations
+│   ├── class-wappress-r2.php               # Cloudflare R2 image offload & migration manager
 │   └── class-wappress-updater.php          # Native GitHub Release auto-updater
 ├── templates/
 │   ├── inc/header.php                      # Shared admin header

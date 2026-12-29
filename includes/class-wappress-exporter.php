@@ -26,6 +26,9 @@ class WapPress_Exporter {
     /** @var WapPress_Multilingual|null */
     private $multilingual;
 
+    /** @var WapPress_R2|null */
+    private $r2;
+
     /** @var string */
     private $export_dir = '';
 
@@ -38,13 +41,15 @@ class WapPress_Exporter {
      * @param callable                   $log_callback Log callback function($type, $message).
      * @param WapPress_Forms|null        $forms        Static forms handler instance.
      * @param WapPress_Multilingual|null $multilingual Multilingual handler instance.
+     * @param WapPress_R2|null           $r2           Cloudflare R2 image offload handler instance.
      */
-    public function __construct(WapPress_Optimizer $optimizer, WapPress_Cloudflare $cloudflare, $log_callback, $forms = null, $multilingual = null) {
+    public function __construct(WapPress_Optimizer $optimizer, WapPress_Cloudflare $cloudflare, $log_callback, $forms = null, $multilingual = null, $r2 = null) {
         $this->optimizer    = $optimizer;
         $this->cloudflare   = $cloudflare;
         $this->log_callback = $log_callback;
         $this->forms        = $forms;
         $this->multilingual = $multilingual;
+        $this->r2           = $r2;
     }
 
     private function log($type, $message) {
@@ -151,9 +156,16 @@ class WapPress_Exporter {
                 wp_mkdir_p($this->export_dir);
             }
 
-            // If no full export exists yet, perform a full export so we don't wipe the Worker with 1 file.
-            if (!file_exists($this->export_dir . '/index.html')) {
-                $this->log('info', 'Auto deploy: no prior export found, running full export...');
+            // If no full export exists yet OR R2 was newly enabled/changed bucket, perform a full export first
+            // so we never wipe Workers Static Assets or lose existing site images during R2 migration.
+            $needs_r2_migration = ($this->r2 instanceof WapPress_R2 && $this->r2->needs_initial_migration());
+            if (!file_exists($this->export_dir . '/index.html') || $needs_r2_migration) {
+                $this->log(
+                    'info',
+                    $needs_r2_migration
+                        ? 'Auto deploy: Cloudflare R2 needs initial full sync — running full export so all existing images are migrated safely to R2...'
+                        : 'Auto deploy: no prior export found, running full export...'
+                );
                 $this->export_to_static($this->export_dir);
             } else {
                 $urls_to_refresh = ($this->multilingual instanceof WapPress_Multilingual && $this->multilingual->is_active())

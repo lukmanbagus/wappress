@@ -35,6 +35,10 @@ class WapPress_Admin {
         add_action('wp_ajax_wappress_test_form_email', [$this, 'ajax_test_form_email']);
         add_action('wp_ajax_wappress_generate_mcp_token', [$this, 'ajax_generate_mcp_token']);
         add_action('wp_ajax_wappress_revoke_mcp_token', [$this, 'ajax_revoke_mcp_token']);
+        add_action('wp_ajax_wappress_r2_list_buckets', [$this, 'ajax_r2_list_buckets']);
+        add_action('wp_ajax_wappress_r2_create_bucket', [$this, 'ajax_r2_create_bucket']);
+        add_action('wp_ajax_wappress_r2_test_connection', [$this, 'ajax_r2_test_connection']);
+        add_action('wp_ajax_wappress_r2_reset_cache', [$this, 'ajax_r2_reset_cache']);
 
         // Auto-deploy hook.
         add_action('save_post', [$this, 'trigger_on_post_save'], 20, 3);
@@ -113,6 +117,15 @@ class WapPress_Admin {
 
         // MCP Server settings.
         register_setting('wappress_settings', 'wappress_mcp_enabled', ['default' => 0, 'sanitize_callback' => 'intval']);
+
+        // Cloudflare R2 Image Offload settings.
+        register_setting('wappress_settings', 'wappress_r2_enabled', ['default' => 0, 'sanitize_callback' => 'intval']);
+        register_setting('wappress_settings', 'wappress_r2_bucket', ['default' => '', 'sanitize_callback' => 'sanitize_text_field']);
+        register_setting('wappress_settings', 'wappress_r2_auth_mode', ['default' => 'api_token', 'sanitize_callback' => 'sanitize_text_field']);
+        register_setting('wappress_settings', 'wappress_r2_access_key_id', ['default' => '', 'sanitize_callback' => 'sanitize_text_field']);
+        register_setting('wappress_settings', 'wappress_r2_secret_access_key', ['default' => '', 'sanitize_callback' => 'sanitize_text_field']);
+        register_setting('wappress_settings', 'wappress_r2_key_prefix', ['default' => '', 'sanitize_callback' => 'sanitize_text_field']);
+        register_setting('wappress_settings', 'wappress_r2_include_all_uploads', ['default' => 0, 'sanitize_callback' => 'intval']);
     }
 
     public function enqueue_scripts($hook) {
@@ -276,6 +289,39 @@ class WapPress_Admin {
             // MCP Server settings.
             update_option('wappress_mcp_enabled', isset($_POST['wappress_mcp_enabled']) ? 1 : 0);
 
+            // Cloudflare R2 Image Offload settings.
+            $r2         = $this->plugin->r2();
+            $r2_enabled = isset($_POST['wappress_r2_enabled']) ? 1 : 0;
+            $r2_bucket  = isset($_POST['wappress_r2_bucket'])
+                ? $r2->normalize_bucket_name(sanitize_text_field(wp_unslash($_POST['wappress_r2_bucket'])))
+                : '';
+            $r2_mode    = isset($_POST['wappress_r2_auth_mode'])
+                ? sanitize_text_field(wp_unslash($_POST['wappress_r2_auth_mode']))
+                : 'api_token';
+            if (!in_array($r2_mode, ['api_token', 's3_keys'], true)) {
+                $r2_mode = 'api_token';
+            }
+            $r2_access_key = isset($_POST['wappress_r2_access_key_id'])
+                ? trim(sanitize_text_field(wp_unslash($_POST['wappress_r2_access_key_id'])))
+                : '';
+            $r2_secret_key = isset($_POST['wappress_r2_secret_access_key'])
+                ? trim(sanitize_text_field(wp_unslash($_POST['wappress_r2_secret_access_key'])))
+                : '';
+            $r2_prefix     = isset($_POST['wappress_r2_key_prefix'])
+                ? $r2->normalize_key_prefix(sanitize_text_field(wp_unslash($_POST['wappress_r2_key_prefix'])))
+                : '';
+            $r2_all_uploads = isset($_POST['wappress_r2_include_all_uploads']) ? 1 : 0;
+
+            update_option('wappress_r2_enabled', $r2_enabled);
+            update_option('wappress_r2_bucket', $r2_bucket);
+            update_option('wappress_r2_auth_mode', $r2_mode);
+            update_option('wappress_r2_access_key_id', $r2_access_key);
+            if ($r2_secret_key !== '') {
+                update_option('wappress_r2_secret_access_key', $r2_secret_key);
+            }
+            update_option('wappress_r2_key_prefix', $r2_prefix);
+            update_option('wappress_r2_include_all_uploads', $r2_all_uploads);
+
             echo wp_kses(
                 '<div class="notice notice-success is-dismissible"><p>All settings saved!</p></div>',
                 ['div' => ['class' => []], 'p' => []]
@@ -377,8 +423,9 @@ class WapPress_Admin {
         }
         check_ajax_referer('wappress_nonce', 'nonce', true);
 
-        $export_mode = isset($_POST['wappress_export_mode']) ? sanitize_text_field(wp_unslash($_POST['wappress_export_mode'])) : 'full';
-        $static_only = ($export_mode === 'static_only');
+        $export_mode   = isset($_POST['wappress_export_mode']) ? sanitize_text_field(wp_unslash($_POST['wappress_export_mode'])) : 'full';
+        $static_only   = ($export_mode === 'static_only');
+        $force_r2_sync = ($export_mode === 'r2_force_sync');
 
         // Keep PHP running even if Nginx/proxy hits a 504 Gateway Timeout before deploy finishes.
         if (function_exists('ignore_user_abort')) {
@@ -399,11 +446,18 @@ class WapPress_Admin {
 
         try {
             $this->plugin->clear_deploy_logs();
-            $set_state('running', $static_only ? 'Exporting static files...' : 'Deploying to Cloudflare Workers...');
+            $set_state(
+                'running',
+                $static_only
+                    ? 'Exporting static files...'
+                    : ($force_r2_sync ? 'Migrating & force syncing images to Cloudflare R2...' : 'Deploying to Cloudflare Workers...')
+            );
 
             $this->plugin->add_deploy_log(
                 'info',
-                $static_only ? 'Starting static export (without deploy)...' : 'Starting deployment...'
+                $static_only
+                    ? 'Starting static export (without deploy)...'
+                    : ($force_r2_sync ? 'Starting full export & forced Cloudflare R2 image sync...' : 'Starting deployment...')
             );
 
             $export_dir = $this->plugin->get_export_dir();
@@ -422,7 +476,7 @@ class WapPress_Admin {
                 return;
             }
 
-            $this->plugin->cloudflare()->deploy($export_dir);
+            $this->plugin->cloudflare()->deploy($export_dir, ['force_r2_sync' => $force_r2_sync]);
             $this->plugin->add_deploy_log('success', 'Deployment completed successfully!');
 
             $live_url = $this->plugin->cloudflare()->get_live_url();
@@ -578,6 +632,64 @@ class WapPress_Admin {
         wp_send_json_success([
             'message'  => 'MCP Bearer token revoked.',
             'endpoint' => WapPress_MCP::get_endpoint_url(),
+        ]);
+    }
+
+    public function ajax_r2_list_buckets() {
+        if (!current_user_can('manage_options')) {
+            wp_send_json_error(['message' => 'Permission denied']);
+        }
+        check_ajax_referer('wappress_nonce', 'nonce', true);
+
+        try {
+            $buckets = $this->plugin->r2()->list_buckets();
+            wp_send_json_success(['buckets' => $buckets]);
+        } catch (Exception $e) {
+            wp_send_json_error(['message' => $e->getMessage()]);
+        }
+    }
+
+    public function ajax_r2_create_bucket() {
+        if (!current_user_can('manage_options')) {
+            wp_send_json_error(['message' => 'Permission denied']);
+        }
+        check_ajax_referer('wappress_nonce', 'nonce', true);
+
+        $bucket_name = isset($_POST['bucket_name']) ? sanitize_text_field(wp_unslash($_POST['bucket_name'])) : '';
+
+        try {
+            $result = $this->plugin->r2()->create_bucket($bucket_name);
+            wp_send_json_success($result);
+        } catch (Exception $e) {
+            wp_send_json_error(['message' => $e->getMessage()]);
+        }
+    }
+
+    public function ajax_r2_test_connection() {
+        if (!current_user_can('manage_options')) {
+            wp_send_json_error(['message' => 'Permission denied']);
+        }
+        check_ajax_referer('wappress_nonce', 'nonce', true);
+
+        $bucket_name = isset($_POST['bucket_name']) ? sanitize_text_field(wp_unslash($_POST['bucket_name'])) : '';
+
+        try {
+            $result = $this->plugin->r2()->verify_connection($bucket_name);
+            wp_send_json_success($result);
+        } catch (Exception $e) {
+            wp_send_json_error(['message' => $e->getMessage()]);
+        }
+    }
+
+    public function ajax_r2_reset_cache() {
+        if (!current_user_can('manage_options')) {
+            wp_send_json_error(['message' => 'Permission denied']);
+        }
+        check_ajax_referer('wappress_nonce', 'nonce', true);
+
+        $this->plugin->r2()->clear_sync_cache();
+        wp_send_json_success([
+            'message' => 'Local R2 sync cache cleared. Your next deploy will re-upload all images to Cloudflare R2.',
         ]);
     }
 }

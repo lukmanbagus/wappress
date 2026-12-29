@@ -19,15 +19,20 @@ class WapPress_Cloudflare {
     /** @var WapPress_Forms|null */
     private $forms;
 
+    /** @var WapPress_R2|null */
+    private $r2;
+
     /**
      * @param string              $plugin_dir   Plugin directory path.
      * @param callable            $log_callback Callback for logging: function($type, $message).
      * @param WapPress_Forms|null $forms        Static forms handler instance.
+     * @param WapPress_R2|null    $r2           Cloudflare R2 image offload handler instance.
      */
-    public function __construct($plugin_dir, $log_callback, $forms = null) {
+    public function __construct($plugin_dir, $log_callback, $forms = null, $r2 = null) {
         $this->plugin_dir   = $plugin_dir;
         $this->log_callback = $log_callback;
         $this->forms        = $forms;
+        $this->r2           = $r2;
     }
 
     private function log($type, $message) {
@@ -459,12 +464,14 @@ class WapPress_Cloudflare {
     }
 
     /**
-     * Deploy static files from export directory to Cloudflare Workers Static Assets.
+     * Deploy static files from export directory to Cloudflare Workers Static Assets
+     * (and offload image assets to Cloudflare R2 first when R2 is enabled).
      *
      * @param string $export_dir Export directory path.
+     * @param array  $options    Optional deploy flags (e.g. ['force_r2_sync' => true]).
      * @throws Exception On deployment failure.
      */
-    public function deploy($export_dir) {
+    public function deploy($export_dir, array $options = []) {
         $token        = (string) get_option('wappress_cloudflare_token', '');
         $account_id   = (string) get_option('wappress_cloudflare_account_id', '');
         $project_name = (string) get_option('wappress_cloudflare_project', '');
@@ -477,11 +484,19 @@ class WapPress_Cloudflare {
             throw new Exception('Export directory does not exist: ' . ($export_dir ?: '(not set)'));
         }
 
+        $r2_enabled    = ($this->r2 instanceof WapPress_R2 && $this->r2->is_enabled());
+        $force_r2_sync = !empty($options['force_r2_sync']);
+
+        if ($r2_enabled && !$this->r2->is_ready()) {
+            throw new Exception('Cloudflare R2 image offload is enabled, but no R2 bucket name is configured. Set a bucket name in WapPress → Settings → Cloudflare R2 (Images) before deploying.');
+        }
+
         $this->log('info', 'Deploying to Cloudflare Workers Static Assets...');
         $this->log('info', 'Worker: ' . $project_name);
 
         $cf_exclude        = ['_worker.js', '_routes.json', 'functions'];
-        $all_files         = [];
+        $asset_files       = [];
+        $r2_image_files    = [];
         $normalized_export = rtrim(wp_normalize_path($export_dir), '/');
         $base_len          = strlen($normalized_export) + 1;
         $headers_file      = $normalized_export . '/_headers';
@@ -513,22 +528,48 @@ class WapPress_Cloudflare {
                 continue;
             }
 
-            $manifest_path             = '/' . ltrim($rel_raw, '/');
-            $all_files[$manifest_path] = $abs;
+            $manifest_path = '/' . ltrim($rel_raw, '/');
+
+            if ($r2_enabled && $this->r2->is_image_file($manifest_path)) {
+                $r2_image_files[$manifest_path] = $abs;
+            } else {
+                $asset_files[$manifest_path] = $abs;
+            }
         }
 
-        $total = count($all_files);
-        if ($total === 0) {
-            throw new Exception('No files found in export directory: ' . $export_dir);
+        // STEP 1 (Zero-Downtime R2 Offload): Upload ALL images to R2 BEFORE modifying Workers Static Assets.
+        // If R2 upload fails, we abort here so existing live images in Workers Static Assets remain untouched.
+        if ($r2_enabled) {
+            if ($this->r2->include_all_uploads()) {
+                $extra_uploads = $this->r2->collect_all_upload_images($normalized_export);
+                $added_extra   = 0;
+                foreach ($extra_uploads as $mp => $abs_path) {
+                    if (!isset($r2_image_files[$mp])) {
+                        $r2_image_files[$mp] = $abs_path;
+                        $added_extra++;
+                    }
+                }
+                if ($added_extra > 0) {
+                    $this->log('info', "Included {$added_extra} additional Media Library image(s) from wp-content/uploads/ for R2.");
+                }
+            }
+
+            $this->log('info', 'Offloading ' . count($r2_image_files) . ' image asset(s) to Cloudflare R2 bucket "' . $this->r2->get_bucket() . '" (URLs unchanged)...');
+            $this->r2->upload_images($r2_image_files, $force_r2_sync);
         }
-        $this->log('info', 'Found ' . $total . ' files to deploy');
+
+        $total = count($asset_files);
+        if ($total === 0) {
+            throw new Exception('No static asset files found in export directory: ' . $export_dir);
+        }
+        $this->log('info', 'Found ' . $total . ' file(s) to deploy to Workers Static Assets');
 
         $manifest = [];
         $file_map = [];
 
         $max_file_bytes = 25 * 1024 * 1024; // Cloudflare Workers Static Assets 25 MiB per-file limit.
 
-        foreach ($all_files as $manifest_path => $absolute) {
+        foreach ($asset_files as $manifest_path => $absolute) {
             $file_size = @filesize($absolute);
             if ($file_size !== false && $file_size > $max_file_bytes) {
                 $this->log('warning', 'Skipping file larger than 25 MiB Cloudflare limit: ' . $manifest_path);
@@ -654,6 +695,10 @@ class WapPress_Cloudflare {
             $this->log('info', 'Attaching _headers rules to Cloudflare Workers Static Assets config...');
         }
         $this->put_worker_script($account_id, $project_name, $token, $completion_jwt, $headers_content);
+        if ($r2_enabled) {
+            $this->r2->mark_sync_completed(count($r2_image_files));
+            $this->log('success', 'Cloudflare R2 binding active: ' . count($r2_image_files) . ' image(s) served from bucket "' . $this->r2->get_bucket() . '" at original URLs');
+        }
         if (get_option('wappress_noindex_workers_dev', 1)) {
             $this->log('success', 'SEO protection active: *.workers.dev serves X-Robots-Tag: noindex, nofollow');
         }
@@ -691,10 +736,24 @@ class WapPress_Cloudflare {
             'wappress_not_found_target_page_id',
             'wappress_cloudflare_pages_host',
             'wappress_cloudflare_preview_url',
+            'wappress_r2_enabled',
+            'wappress_r2_bucket',
+            'wappress_r2_auth_mode',
+            'wappress_r2_access_key_id',
+            'wappress_r2_secret_access_key',
+            'wappress_r2_key_prefix',
+            'wappress_r2_include_all_uploads',
+            'wappress_r2_synced_bucket',
+            'wappress_r2_last_sync_at',
+            'wappress_r2_synced_count',
         ];
 
         foreach ($options as $option) {
             delete_option($option);
+        }
+
+        if ($this->r2 instanceof WapPress_R2) {
+            $this->r2->clear_sync_cache();
         }
     }
 
@@ -971,14 +1030,33 @@ class WapPress_Cloudflare {
             array_unshift($bindings, ['type' => 'assets', 'name' => 'ASSETS']);
         }
 
-        // Always pass Not Found Redirect and workers.dev SEO settings to the Worker script.
+        // Always pass Not Found Redirect, workers.dev SEO, cache, and R2 settings to the Worker script.
+        $r2_active = ($this->r2 instanceof WapPress_R2 && $this->r2->is_ready());
+        $cache_hdr = (bool) get_option('wappress_cache_headers_enabled', 1);
+
         $bindings[] = ['type' => 'plain_text', 'name' => 'WAPPRESS_NOT_FOUND_TYPE', 'text' => $not_found['type']];
         $bindings[] = ['type' => 'plain_text', 'name' => 'WAPPRESS_NOT_FOUND_TARGET', 'text' => $not_found['target']];
         $bindings[] = ['type' => 'plain_text', 'name' => 'WAPPRESS_NOINDEX_WORKERS_DEV', 'text' => $noindex_workers ? '1' : '0'];
+        $bindings[] = ['type' => 'plain_text', 'name' => 'WAPPRESS_CACHE_HEADERS', 'text' => $cache_hdr ? '1' : '0'];
 
-        // Use '404-page' for default theme 404 so Cloudflare Edge serves /404.html directly;
-        // use 'none' for custom home/page redirects so the Worker script handles them.
-        $cf_not_found_handling = ($not_found['type'] === '404') ? '404-page' : 'none';
+        if ($this->r2 instanceof WapPress_R2) {
+            foreach ($this->r2->get_worker_bindings() as $r2_binding) {
+                $bindings[] = $r2_binding;
+            }
+            $bindings[] = [
+                'type' => 'plain_text',
+                'name' => 'WAPPRESS_R2_EXTENSIONS',
+                'text' => implode(',', $this->r2->get_image_extensions()),
+            ];
+        } else {
+            $bindings[] = ['type' => 'plain_text', 'name' => 'WAPPRESS_R2_ENABLED', 'text' => '0'];
+            $bindings[] = ['type' => 'plain_text', 'name' => 'WAPPRESS_R2_PREFIX', 'text' => ''];
+        }
+
+        // When R2 is active, use 'none' so direct browser navigation to image URLs (Sec-Fetch-Mode: navigate)
+        // invokes the Worker to serve from R2 instead of Static Assets intercepting with 404.html.
+        // Worker handleNotFound() still serves /404.html (HTTP 404) for true missing pages.
+        $cf_not_found_handling = ($r2_active || $not_found['type'] !== '404') ? 'none' : '404-page';
 
         $assets_config = [
             'html_handling'      => 'auto-trailing-slash',
@@ -1045,6 +1123,134 @@ class WapPress_Cloudflare {
      */
     private function get_default_worker_script() {
         return <<<'JS'
+const R2_IMAGE_EXT_MIME = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  svg: 'image/svg+xml',
+  ico: 'image/x-icon',
+  bmp: 'image/bmp',
+};
+
+function getPathExtension(pathname) {
+  const m = String(pathname || '').toLowerCase().match(/\.([a-z0-9]+)$/);
+  return m ? m[1] : '';
+}
+
+function isR2ImagePath(pathname, env) {
+  const ext = getPathExtension(pathname);
+  if (!ext) return false;
+  if (env && env.WAPPRESS_R2_EXTENSIONS) {
+    const allowed = String(env.WAPPRESS_R2_EXTENSIONS).toLowerCase().split(',').map((s) => s.trim()).filter(Boolean);
+    return allowed.includes(ext);
+  }
+  return Boolean(R2_IMAGE_EXT_MIME[ext]);
+}
+
+function getR2ObjectKey(pathname, prefix) {
+  let cleanPath = String(pathname || '');
+  try {
+    cleanPath = decodeURIComponent(cleanPath);
+  } catch (_) {}
+  cleanPath = cleanPath.replace(/^\/+/, '');
+  if (!cleanPath || cleanPath.includes('..')) {
+    return '';
+  }
+  const cleanPrefix = String(prefix || '').replace(/^\/+|\/+$/g, '');
+  return cleanPrefix ? `${cleanPrefix}/${cleanPath}` : cleanPath;
+}
+
+function weakEtagMatches(ifNoneMatch, etag) {
+  if (!ifNoneMatch || !etag) return false;
+  if (ifNoneMatch.trim() === '*') return true;
+  const normalize = (v) => v.trim().replace(/^W\//i, '');
+  const target = normalize(etag);
+  return ifNoneMatch.split(',').some((tag) => normalize(tag) === target);
+}
+
+async function serveFromR2(request, env, ctx) {
+  if (!env.WAPPRESS_R2 || env.WAPPRESS_R2_ENABLED !== '1') {
+    return null;
+  }
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return null;
+  }
+
+  const url = new URL(request.url);
+  if (!isR2ImagePath(url.pathname, env)) {
+    return null;
+  }
+
+  const key = getR2ObjectKey(url.pathname, env.WAPPRESS_R2_PREFIX);
+  if (!key) {
+    return null;
+  }
+
+  const cache = (typeof caches !== 'undefined' && caches.default) ? caches.default : null;
+  const cacheKey = new Request(url.toString(), { method: 'GET' });
+  const ifNoneMatch = request.headers.get('If-None-Match');
+
+  if (cache && request.method === 'GET') {
+    const cached = await cache.match(cacheKey);
+    if (cached) {
+      if (ifNoneMatch && weakEtagMatches(ifNoneMatch, cached.headers.get('etag'))) {
+        return new Response(null, { status: 304, headers: new Headers(cached.headers) });
+      }
+      return cached;
+    }
+  }
+
+  const object = request.method === 'HEAD'
+    ? await env.WAPPRESS_R2.head(key)
+    : await env.WAPPRESS_R2.get(key);
+
+  if (object === null) {
+    return null;
+  }
+
+  const headers = new Headers();
+  if (typeof object.writeHttpMetadata === 'function') {
+    object.writeHttpMetadata(headers);
+  }
+  if (!headers.has('Content-Type')) {
+    const ext = getPathExtension(url.pathname);
+    headers.set('Content-Type', R2_IMAGE_EXT_MIME[ext] || 'application/octet-stream');
+  }
+  if (object.httpEtag) {
+    headers.set('ETag', object.httpEtag);
+  }
+  if (!headers.has('Cache-Control')) {
+    headers.set(
+      'Cache-Control',
+      env.WAPPRESS_CACHE_HEADERS === '0'
+        ? 'public, max-age=86400'
+        : 'public, max-age=31536000, immutable'
+    );
+  }
+  if (Number.isFinite(object.size)) {
+    headers.set('Content-Length', String(object.size));
+  }
+  headers.set('X-WapPress-Asset-Source', 'r2');
+
+  if (ifNoneMatch && object.httpEtag && weakEtagMatches(ifNoneMatch, object.httpEtag)) {
+    return new Response(null, { status: 304, headers });
+  }
+
+  if (request.method === 'HEAD') {
+    return new Response(null, { status: 200, headers });
+  }
+
+  const response = new Response(object.body, { status: 200, headers });
+  if (cache && ctx && typeof ctx.waitUntil === 'function') {
+    ctx.waitUntil(cache.put(cacheKey, response.clone()));
+  }
+
+  return response;
+}
+
 function isWorkersDevHost(request) {
   try {
     const host = new URL(request.url).hostname.toLowerCase();
@@ -1071,7 +1277,7 @@ async function handleNotFound(request, env) {
   const mode = (env.WAPPRESS_NOT_FOUND_TYPE || '404').toLowerCase();
   const target = env.WAPPRESS_NOT_FOUND_TARGET || '/404.html';
   const url = new URL(request.url);
-  const isAssetExt = /\.(?:js|mjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|woff2?|ttf|otf|eot|json|xml|txt|pdf|mp4|webm|mp3|wav)$/i.test(url.pathname);
+  const isAssetExt = /\.(?:js|mjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|json|xml|txt|pdf|mp4|webm|mp3|wav)$/i.test(url.pathname);
 
   if ((request.method !== 'GET' && request.method !== 'HEAD') || isAssetExt || !env.ASSETS) {
     return new Response('Not Found', { status: 404 });
@@ -1108,7 +1314,18 @@ async function handleNotFound(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    if (env.WAPPRESS_R2 && env.WAPPRESS_R2_ENABLED === '1' && isR2ImagePath(url.pathname, env)) {
+      try {
+        const r2Res = await serveFromR2(request, env, ctx);
+        if (r2Res !== null) {
+          return applyWorkersDevNoIndex(request, r2Res, env);
+        }
+      } catch (_) {}
+    }
+
     try {
       const assetRes = await env.ASSETS.fetch(request);
       if (assetRes.status !== 404) {

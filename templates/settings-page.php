@@ -15,10 +15,11 @@ $wappress_not_found_page_id  = intval(get_option('wappress_not_found_target_page
 $wappress_auto_deploy_enabled = get_option('wappress_auto_deploy_enabled', 0) ? 1 : 0;
 
 $wappress_settings_nav = [
-    ['id' => 'section-config',         'label' => 'Configuration',        'icon' => 'settings'],
-    ['id' => 'section-token',          'label' => 'Token',                'icon' => 'key'],
-    ['id' => 'section-auto-deploy',    'label' => 'Auto Deploy',          'icon' => 'sync'],
-    ['id' => 'section-mcp-server',     'label' => 'MCP Server (AI)',      'icon' => 'smart_toy'],
+    ['id' => 'section-config',         'label' => 'Configuration',          'icon' => 'settings'],
+    ['id' => 'section-token',          'label' => 'Token',                  'icon' => 'key'],
+    ['id' => 'section-auto-deploy',    'label' => 'Auto Deploy',            'icon' => 'sync'],
+    ['id' => 'section-r2-storage',     'label' => 'Cloudflare R2 (Images)', 'icon' => 'photo_library'],
+    ['id' => 'section-mcp-server',     'label' => 'MCP Server (AI)',        'icon' => 'smart_toy'],
     ['id' => 'section-static-forms',   'label' => 'Static Forms',         'icon' => 'mail'],
     ['id' => 'section-not-found',      'label' => 'Not Found Redirect',   'icon' => 'error_outline'],
     ['id' => 'section-workers-seo',    'label' => 'Workers.dev SEO',      'icon' => 'visibility_off'],
@@ -168,6 +169,153 @@ $wappress_settings_nav = [
                                 <span class="block text-xs text-slate-500 mt-1">Default is manual deploy via "Push to Live".</span>
                             </span>
                         </label>
+                    </section>
+
+                    <?php
+                    $wappress_r2_status          = WapPress::get_instance()->r2()->get_status_summary();
+                    $wappress_r2_enabled         = $wappress_r2_status['enabled'] ? 1 : 0;
+                    $wappress_r2_bucket          = (string) $wappress_r2_status['bucket'];
+                    $wappress_r2_auth_mode       = (string) $wappress_r2_status['auth_mode'];
+                    $wappress_r2_key_prefix      = (string) $wappress_r2_status['key_prefix'];
+                    $wappress_r2_all_uploads     = $wappress_r2_status['include_all_uploads'] ? 1 : 0;
+                    $wappress_r2_has_secret      = trim((string) get_option('wappress_r2_secret_access_key', '')) !== '';
+                    $wappress_r2_access_key      = (string) get_option('wappress_r2_access_key_id', '');
+                    $wappress_r2_default_bucket  = sanitize_title(get_option('wappress_cloudflare_project', 'wappress-site')) . '-images';
+                    ?>
+                    <!-- CLOUDFLARE R2 IMAGE STORAGE -->
+                    <section id="section-r2-storage" class="bg-white rounded-2xl p-8 shadow-sm border border-slate-200 scroll-mt-8">
+                        <h3 class="text-lg font-bold">Cloudflare R2 Image Storage</h3>
+                        <p class="text-sm text-slate-500 mb-6">Separate all exported image assets (<code class="bg-slate-100 px-1 rounded">.jpg</code>, <code class="bg-slate-100 px-1 rounded">.png</code>, <code class="bg-slate-100 px-1 rounded">.webp</code>, <code class="bg-slate-100 px-1 rounded">.avif</code>, <code class="bg-slate-100 px-1 rounded">.svg</code>, <code class="bg-slate-100 px-1 rounded">.gif</code>, <code class="bg-slate-100 px-1 rounded">.ico</code>) into a <strong>Cloudflare R2</strong> bucket while keeping <strong>exact same public URLs</strong> (e.g. <code class="bg-slate-100 px-1 rounded">/wp-content/uploads/...</code>) via Worker R2 binding and Edge Cache.</p>
+
+                        <div class="space-y-5">
+                            <?php if ($wappress_r2_enabled && $wappress_r2_bucket !== '') : ?>
+                                <?php if ($wappress_r2_status['needs_migration']) : ?>
+                                <div class="bg-amber-50 border border-amber-200 rounded-lg p-4">
+                                    <p class="text-sm text-amber-800">
+                                        <span class="font-bold">Initial R2 Migration Pending:</span>
+                                        Save your settings, then go to <a class="text-amber-900 font-semibold underline" href="<?php echo esc_url(admin_url('admin.php?page=wappress')); ?>">Dashboard → Push to Live</a>.
+                                        WapPress will upload all existing images to R2 <strong>first</strong> before updating the Worker so zero images are ever lost during migration.
+                                    </p>
+                                </div>
+                                <?php else : ?>
+                                <div class="bg-sky-50 border border-sky-200 rounded-lg p-4">
+                                    <p class="text-sm text-sky-800">
+                                        <span class="font-bold">R2 Active &amp; Synced:</span>
+                                        Bucket <code class="bg-sky-100 px-1 rounded"><?php echo esc_html($wappress_r2_bucket); ?></code>
+                                        — <strong><?php echo esc_html((string) $wappress_r2_status['synced_count']); ?></strong> image(s) served at original URLs<?php if (!empty($wappress_r2_status['last_sync_at'])) : ?> (last synced <?php echo esc_html(human_time_diff((int) $wappress_r2_status['last_sync_at'], time())); ?> ago)<?php endif; ?>.
+                                    </p>
+                                </div>
+                                <?php endif; ?>
+                            <?php endif; ?>
+
+                            <label class="flex items-start gap-3 rounded-lg border border-slate-100 bg-slate-50 px-5 py-4">
+                                <input type="checkbox" name="wappress_r2_enabled" value="1" class="!mt-1 !rounded !border-slate-300 !text-[#07A3FF] checked:!ring-[#07A3FF]" <?php checked($wappress_r2_enabled, 1); ?>>
+                                <span class="flex-1">
+                                    <span class="block font-semibold text-slate-800">Enable Cloudflare R2 for Image Assets</span>
+                                    <span class="block text-xs text-slate-500 mt-1">HTML, CSS, JS, and fonts stay on Cloudflare Workers Static Assets; images are stored in R2 (up to 300 MB/file, unlimited count) and served seamlessly at their original URLs.</span>
+                                </span>
+                            </label>
+
+                            <!-- R2 Bucket Name + Quick Actions -->
+                            <div>
+                                <label for="wappress_r2_bucket" class="block text-xs font-bold text-slate-700 mb-2">Cloudflare R2 Bucket Name</label>
+                                <div class="flex flex-col sm:flex-row gap-2">
+                                    <input type="text" name="wappress_r2_bucket" id="wappress_r2_bucket"
+                                           value="<?php echo esc_attr($wappress_r2_bucket); ?>"
+                                           class="!w-full !max-w-none !rounded-lg !border !border-slate-200 !bg-slate-50 !px-4 !py-3 !text-sm !font-mono !leading-tight"
+                                           placeholder="<?php echo esc_attr($wappress_r2_default_bucket); ?>">
+                                    <button type="button" id="wappress-r2-load-buckets-btn"
+                                            class="px-4 py-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition-colors inline-flex items-center justify-center gap-1.5 shrink-0">
+                                        <span class="material-symbols-outlined text-sm">folder_open</span>
+                                        Load Buckets
+                                    </button>
+                                    <button type="button" id="wappress-r2-create-bucket-btn"
+                                            class="px-4 py-2.5 rounded-lg bg-[#07A3FF] text-white font-bold text-xs hover:bg-[#068FE0] transition-colors inline-flex items-center justify-center gap-1.5 shrink-0">
+                                        <span class="material-symbols-outlined text-sm">add</span>
+                                        Create Bucket
+                                    </button>
+                                </div>
+                                <div id="wappress-r2-buckets-list" class="hidden mt-2 max-h-48 overflow-y-auto rounded-lg border border-slate-200 bg-white divide-y divide-slate-100"></div>
+                                <p class="text-xs text-slate-500 mt-1">Lowercase letters, numbers, and hyphens only (3-63 chars). Use "Load Buckets" to pick an existing R2 bucket or "Create Bucket" to create one immediately.</p>
+                            </div>
+
+                            <!-- Auth Mode & Prefix -->
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label for="wappress_r2_auth_mode" class="block text-xs font-bold text-slate-700 mb-2">R2 Upload Authentication</label>
+                                    <select name="wappress_r2_auth_mode" id="wappress_r2_auth_mode" class="!w-full !max-w-none !rounded-lg !border !border-slate-200 !bg-slate-50 !px-4 !py-3 !text-sm !leading-tight">
+                                        <option value="api_token" <?php selected($wappress_r2_auth_mode, 'api_token'); ?>>Existing Cloudflare API Token (Default)</option>
+                                        <option value="s3_keys" <?php selected($wappress_r2_auth_mode, 's3_keys'); ?>>R2 S3 API Credentials (Access Key + Secret)</option>
+                                    </select>
+                                    <p class="text-xs text-slate-500 mt-1">Default mode requires <code class="bg-slate-100 px-1 rounded">Account → Workers R2 Storage → Edit</code> on your Cloudflare token. S3 mode is ideal for large media libraries or bucket-scoped R2 tokens.</p>
+                                </div>
+                                <div>
+                                    <label for="wappress_r2_key_prefix" class="block text-xs font-bold text-slate-700 mb-2">Object Key Prefix (Optional)</label>
+                                    <input type="text" name="wappress_r2_key_prefix" id="wappress_r2_key_prefix"
+                                           value="<?php echo esc_attr($wappress_r2_key_prefix); ?>"
+                                           class="!w-full !max-w-none !rounded-lg !border !border-slate-200 !bg-slate-50 !px-4 !py-3 !text-sm !font-mono !leading-tight"
+                                           placeholder="Leave empty for bucket root (e.g. mysite)">
+                                    <p class="text-xs text-slate-500 mt-1">Optional folder prefix inside R2 if sharing one bucket across multiple sites. Public image URLs still stay unchanged.</p>
+                                </div>
+                            </div>
+
+                            <!-- Optional S3 Credentials -->
+                            <div id="wappress-r2-s3-fields" class="rounded-lg border border-slate-100 bg-slate-50 p-5 space-y-4 <?php echo $wappress_r2_auth_mode === 's3_keys' ? '' : 'hidden'; ?>">
+                                <div>
+                                    <div class="text-xs font-bold text-slate-700">R2 S3 API Credentials (AWS SigV4)</div>
+                                    <p class="text-xs text-slate-500 mt-1">Create an R2 API Token with <strong>Object Read &amp; Write</strong> permission in Cloudflare Dashboard → R2 → Manage R2 API Tokens. These credentials are only used from WordPress to upload objects; the Worker reads via its native R2 binding.</p>
+                                </div>
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                    <div>
+                                        <label for="wappress_r2_access_key_id" class="block text-xs font-bold text-slate-700 mb-1">R2 Access Key ID</label>
+                                        <input type="text" name="wappress_r2_access_key_id" id="wappress_r2_access_key_id"
+                                               value="<?php echo esc_attr($wappress_r2_access_key); ?>"
+                                               class="!w-full !rounded-lg !border !border-slate-200 !bg-white !px-3.5 !py-2.5 !text-sm !font-mono"
+                                               placeholder="Access Key ID">
+                                    </div>
+                                    <div>
+                                        <label for="wappress_r2_secret_access_key" class="block text-xs font-bold text-slate-700 mb-1">
+                                            R2 Secret Access Key <?php if ($wappress_r2_has_secret) : ?><span class="text-emerald-600 font-semibold">(Configured)</span><?php endif; ?>
+                                        </label>
+                                        <input type="password" name="wappress_r2_secret_access_key" id="wappress_r2_secret_access_key" value="" autocomplete="new-password"
+                                               class="!w-full !rounded-lg !border !border-slate-200 !bg-white !px-3.5 !py-2.5 !text-sm !font-mono"
+                                               placeholder="<?php echo esc_attr($wappress_r2_has_secret ? 'Leave blank to keep existing secret' : 'Secret Access Key'); ?>">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Migration Safety Option -->
+                            <label class="flex items-start gap-3 rounded-lg border border-slate-100 bg-slate-50 px-5 py-4">
+                                <input type="checkbox" name="wappress_r2_include_all_uploads" value="1" class="!mt-1 !rounded !border-slate-300 !text-[#07A3FF] checked:!ring-[#07A3FF]" <?php checked($wappress_r2_all_uploads, 1); ?>>
+                                <span class="flex-1">
+                                    <span class="block font-semibold text-slate-800">Also sync all images from <code class="bg-slate-200 px-1 rounded">wp-content/uploads/</code> (Recommended for Migration)</span>
+                                    <span class="block text-xs text-slate-500 mt-1">In addition to images referenced on exported pages, uploads any remaining Media Library images directly to R2 with SHA-256 deduplication so dynamically loaded or externally linked images never break.</span>
+                                </span>
+                            </label>
+
+                            <!-- Safe Upgrade Explanation -->
+                            <div class="bg-sky-50 border border-sky-200 rounded-lg p-4">
+                                <p class="text-sm text-sky-800">
+                                    <span class="font-bold">Safe Upgrade &amp; Zero Image Loss:</span>
+                                    During every deploy, WapPress uploads all images to R2 <strong>before</strong> updating Cloudflare Workers Static Assets. If R2 upload fails, your live site stays untouched with its existing images. If Auto Deploy triggers before your first R2 sync completes, WapPress automatically runs a full export &amp; sync first. You can also turn R2 off anytime to move images back into Workers Static Assets.
+                                </p>
+                            </div>
+
+                            <!-- Actions -->
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
+                                <p class="text-xs text-slate-500">Save settings first when changing auth mode or S3 keys, then verify your R2 connection.</p>
+                                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                                    <button type="button" id="wappress-r2-test-btn" class="px-4 py-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition-colors inline-flex items-center gap-1.5">
+                                        <span class="material-symbols-outlined text-sm">check_circle</span>
+                                        Test R2 Connection
+                                    </button>
+                                    <button type="button" id="wappress-r2-reset-cache-btn" class="px-4 py-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs transition-colors inline-flex items-center gap-1.5">
+                                        <span class="material-symbols-outlined text-sm">restart_alt</span>
+                                        Reset Sync Cache
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
                     </section>
 
                     <?php

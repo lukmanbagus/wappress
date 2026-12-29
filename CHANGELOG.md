@@ -2,6 +2,18 @@
 
 All notable changes to **WapPress** are documented in this file.
 
+## [v0.4.0] - 2026-12-29
+
+### Added
+- **Cloudflare R2 Image Storage Offload (`WapPress_R2`):** Separates all exported image assets (`.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`, `.avif`, `.svg`, `.ico`, `.bmp`, filterable via `wappress_r2_image_extensions`) into a Cloudflare R2 bucket while keeping **100% identical public URLs** (`/wp-content/uploads/...`) via Cloudflare Worker `r2_bucket` binding (`WAPPRESS_R2`).
+- **Cloudflare Edge Caching & HTTP Compliance for R2 Images:** Serves offloaded images via the Worker with `caches.default` edge caching, `Content-Type`, `ETag` + conditional `If-None-Match` (`304 Not Modified`), `HEAD`, `Cache-Control`, `X-WapPress-Asset-Source: r2`, and `*.workers.dev` `X-Robots-Tag: noindex, nofollow` support. Sets `not_found_handling: "none"` when R2 is active so direct image tab navigations (`Sec-Fetch-Mode: navigate`) and `og:image` crawlers resolve cleanly from R2 while true 404 pages still render `/404.html`.
+- **Dual R2 Upload Auth & SHA-256 Deduplication:** Supports both the existing **Cloudflare API Token** (Cloudflare REST API) and optional **R2 S3 API Credentials** (pure-PHP AWS SigV4 with zero external dependencies), optional multi-site **Object Key Prefix**, automatic exponential-backoff retry (`429`/`5xx`), and incremental local SHA-256 deduplication manifest (`wp-content/uploads/wappress-cache/r2-manifest.json`).
+- **Zero-Downtime Upgrade & Migration for Existing Users:** Opt-in by default (`wappress_r2_enabled = 0`); uploads all images to R2 *before* modifying Workers Static Assets or the Worker script (aborting cleanly on error so live images stay intact); automatically upgrades initial Auto Deploy and MCP `skip_export` runs to a full export/sync on first R2 activation or bucket change; adds optional **Also sync all images from `wp-content/uploads/`** (`wappress_r2_include_all_uploads`) and Dashboard **Force Sync R2 & Deploy** mode.
+- **Settings, Dashboard & MCP Support for R2:** Added **Settings → Cloudflare R2 (Images)** with 1-click **Load Buckets**, **Create Bucket**, **Test R2 Connection**, and **Reset Sync Cache** actions; Dashboard R2 status & migration notices; and MCP `wappress_get_status`, `wappress_get_settings`, `wappress_update_settings`, and `wappress_deploy` (`force_r2_sync`) support.
+
+### Fixed
+- **MCP Multilingual Status Reporting:** Updated `WapPress_MCP::tool_get_status()` to read active multilingual plugin label and languages via `WapPress_Multilingual::get_status_summary()`.
+
 ## [v0.3.0] - 2026-12-06
 
 ### Added

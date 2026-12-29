@@ -69,6 +69,17 @@ $wappress_options = [
     'wappress_mcp_enabled',
     'wappress_mcp_token_hash',
     'wappress_mcp_token_prefix',
+    // Cloudflare R2 Image Offload options
+    'wappress_r2_enabled',
+    'wappress_r2_bucket',
+    'wappress_r2_auth_mode',
+    'wappress_r2_access_key_id',
+    'wappress_r2_secret_access_key',
+    'wappress_r2_key_prefix',
+    'wappress_r2_include_all_uploads',
+    'wappress_r2_synced_bucket',
+    'wappress_r2_last_sync_at',
+    'wappress_r2_synced_count',
     // Legacy options from older versions
     'wappress_pro_license',
     'wappress_license_key',

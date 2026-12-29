@@ -401,8 +401,12 @@ jQuery(document).ready(function($) {
 
         // Get export mode to determine button text
         var exportMode = $('#wappress-export-mode').val() || 'full';
-        var buttonText = exportMode === 'static_only' ? 'Generating...' : 'Deploying...';
-        var terminalMessage = exportMode === 'static_only' ? 'Starting static generation...' : 'Starting deployment process...';
+        var buttonText = exportMode === 'static_only'
+            ? 'Generating...'
+            : (exportMode === 'r2_force_sync' ? 'Syncing R2...' : 'Deploying...');
+        var terminalMessage = exportMode === 'static_only'
+            ? 'Starting static generation...'
+            : (exportMode === 'r2_force_sync' ? 'Starting full export & forced R2 image sync...' : 'Starting deployment process...');
 
         if ($btn.is('input')) {
             $btn.val(buttonText);
@@ -1017,6 +1021,182 @@ jQuery(document).ready(function($) {
 
     $(document).on('change', '#wappress_forms_provider', syncStaticFormProviderFields);
     syncStaticFormProviderFields();
+
+    // ─── Cloudflare R2 Image Storage Controls ────────────────────────
+    function syncR2AuthFields() {
+        var $mode = $('#wappress_r2_auth_mode');
+        if (!$mode.length) return;
+        var isS3 = $mode.val() === 's3_keys';
+        $('#wappress-r2-s3-fields').toggleClass('hidden', !isS3);
+    }
+
+    $(document).on('change', '#wappress_r2_auth_mode', syncR2AuthFields);
+    syncR2AuthFields();
+
+    $(document).on('click', '#wappress-r2-load-buckets-btn', function() {
+        var $btn = $(this);
+        var origHtml = $btn.html();
+        var $list = $('#wappress-r2-buckets-list');
+
+        $btn.prop('disabled', true).text('Loading...');
+
+        $.ajax({
+            url: wappressAjax.ajaxurl,
+            type: 'POST',
+            data: {
+                action: 'wappress_r2_list_buckets',
+                nonce: wappressAjax.nonce
+            },
+            success: function(response) {
+                if (response && response.success && response.data && Array.isArray(response.data.buckets)) {
+                    var buckets = response.data.buckets;
+                    $list.empty().removeClass('hidden');
+                    if (buckets.length === 0) {
+                        $list.html('<div class="px-4 py-3 text-xs text-slate-500 text-center">No R2 buckets found in this Cloudflare account. Enter a name above and click "Create Bucket".</div>');
+                        return;
+                    }
+                    var currentVal = ($('#wappress_r2_bucket').val() || '').trim();
+                    buckets.forEach(function(b) {
+                        var isSelected = currentVal === b.name;
+                        var meta = b.location ? ('Location: ' + b.location) : 'Cloudflare R2';
+                        $list.append(
+                            '<div class="wappress-r2-bucket-item px-4 py-3 cursor-pointer hover:bg-slate-50 transition-colors flex items-center justify-between' + (isSelected ? ' bg-sky-50' : '') + '" data-bucket="' + escapeHtml(b.name) + '">' +
+                                '<div>' +
+                                    '<div class="font-semibold text-xs font-mono text-slate-800">' + escapeHtml(b.name) + '</div>' +
+                                    '<div class="text-xs text-slate-500">' + escapeHtml(meta) + '</div>' +
+                                '</div>' +
+                                (isSelected ? '<span class="material-symbols-outlined text-[#07A3FF] text-base">check_circle</span>' : '<span class="text-xs text-[#07A3FF] font-semibold">Select</span>') +
+                            '</div>'
+                        );
+                    });
+                } else {
+                    var msg = (response && response.data && response.data.message) ? response.data.message : 'Failed to list R2 buckets.';
+                    wappressToast(msg, 'error');
+                }
+            },
+            error: function() {
+                wappressToast('Network error while loading R2 buckets.', 'error');
+            },
+            complete: function() {
+                $btn.prop('disabled', false).html(origHtml);
+            }
+        });
+    });
+
+    $(document).on('click', '.wappress-r2-bucket-item', function() {
+        var name = $(this).data('bucket');
+        if (!name) return;
+        $('#wappress_r2_bucket').val(name);
+        $('#wappress-r2-buckets-list').addClass('hidden');
+        wappressToast('Selected R2 bucket: ' + name + ' (remember to Save All Settings)', 'info');
+    });
+
+    $(document).on('click', '#wappress-r2-create-bucket-btn', function() {
+        var $btn = $(this);
+        var origHtml = $btn.html();
+        var bucketName = ($('#wappress_r2_bucket').val() || '').trim();
+
+        if (!bucketName) {
+            bucketName = ($('#wappress_r2_bucket').attr('placeholder') || '').trim();
+        }
+        if (!bucketName) {
+            wappressToast('Please enter a bucket name first (e.g. mysite-images).', 'warning');
+            return;
+        }
+
+        $btn.prop('disabled', true).text('Creating...');
+
+        $.ajax({
+            url: wappressAjax.ajaxurl,
+            type: 'POST',
+            data: {
+                action: 'wappress_r2_create_bucket',
+                nonce: wappressAjax.nonce,
+                bucket_name: bucketName
+            },
+            success: function(response) {
+                if (response && response.success && response.data) {
+                    if (response.data.name) {
+                        $('#wappress_r2_bucket').val(response.data.name);
+                    }
+                    wappressToast(response.data.message || 'R2 bucket created!', 'success');
+                } else {
+                    var msg = (response && response.data && response.data.message) ? response.data.message : 'Failed to create R2 bucket.';
+                    wappressToast(msg, 'error');
+                }
+            },
+            error: function() {
+                wappressToast('Network error while creating R2 bucket.', 'error');
+            },
+            complete: function() {
+                $btn.prop('disabled', false).html(origHtml);
+            }
+        });
+    });
+
+    $(document).on('click', '#wappress-r2-test-btn', function() {
+        var $btn = $(this);
+        var origHtml = $btn.html();
+        var bucketName = ($('#wappress_r2_bucket').val() || '').trim();
+
+        $btn.prop('disabled', true).text('Testing...');
+
+        $.ajax({
+            url: wappressAjax.ajaxurl,
+            type: 'POST',
+            data: {
+                action: 'wappress_r2_test_connection',
+                nonce: wappressAjax.nonce,
+                bucket_name: bucketName
+            },
+            success: function(response) {
+                if (response && response.success) {
+                    wappressToast((response.data && response.data.message) ? response.data.message : 'R2 connection successful!', 'success');
+                } else {
+                    var msg = (response && response.data && response.data.message) ? response.data.message : 'R2 connection test failed.';
+                    wappressToast(msg, 'error');
+                }
+            },
+            error: function() {
+                wappressToast('Network error while testing R2 connection.', 'error');
+            },
+            complete: function() {
+                $btn.prop('disabled', false).html(origHtml);
+            }
+        });
+    });
+
+    $(document).on('click', '#wappress-r2-reset-cache-btn', function() {
+        var $btn = $(this);
+        if (!window.confirm('Clear the local R2 SHA-256 sync cache? Your next deploy will re-upload all images to Cloudflare R2.')) {
+            return;
+        }
+        var origHtml = $btn.html();
+        $btn.prop('disabled', true).text('Clearing...');
+
+        $.ajax({
+            url: wappressAjax.ajaxurl,
+            type: 'POST',
+            data: {
+                action: 'wappress_r2_reset_cache',
+                nonce: wappressAjax.nonce
+            },
+            success: function(response) {
+                if (response && response.success) {
+                    wappressToast((response.data && response.data.message) ? response.data.message : 'R2 sync cache cleared.', 'success');
+                } else {
+                    var msg = (response && response.data && response.data.message) ? response.data.message : 'Failed to clear R2 sync cache.';
+                    wappressToast(msg, 'error');
+                }
+            },
+            error: function() {
+                wappressToast('Network error while clearing R2 sync cache.', 'error');
+            },
+            complete: function() {
+                $btn.prop('disabled', false).html(origHtml);
+            }
+        });
+    });
 
     // Send test email for Static Forms configuration
     $(document).on('click', '#wappress-test-form-email-btn', function() {

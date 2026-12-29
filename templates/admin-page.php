@@ -2,6 +2,7 @@
 defined('ABSPATH') || exit;
 
 $wappress_cf            = WapPress::get_instance()->cloudflare();
+$wappress_r2_status     = WapPress::get_instance()->r2()->get_status_summary();
 $wappress_custom_domain = (string) get_option('wappress_custom_domain', '');
 $wappress_project       = (string) get_option('wappress_cloudflare_project', '');
 $wappress_account_id    = (string) get_option('wappress_cloudflare_account_id', '');
@@ -71,6 +72,15 @@ $wappress_current_user_label = ($wappress_current_user instanceof WP_User && $wa
                                                     <div class="text-xs text-slate-400">Export without pushing</div>
                                                 </div>
                                             </button>
+                                            <?php if (!empty($wappress_r2_status['ready'])) : ?>
+                                            <button type="button" class="wappress-deploy-option w-full text-left px-4 py-3 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-3 transition-colors border-t border-slate-100" data-mode="r2_force_sync" data-icon="cloud_sync" data-label="Force Sync R2 &amp; Deploy">
+                                                <span class="material-symbols-outlined text-[#07A3FF]">cloud_sync</span>
+                                                <div>
+                                                    <div class="font-semibold">Force Sync R2 &amp; Deploy</div>
+                                                    <div class="text-xs text-slate-400">Re-upload all images to R2</div>
+                                                </div>
+                                            </button>
+                                            <?php endif; ?>
                                         </div>
                                     </div>
                                 </div>
@@ -86,6 +96,14 @@ $wappress_current_user_label = ($wappress_current_user instanceof WP_User && $wa
                                 <span id="wappress-status-text">Exporting...</span>
                             </div>
                         </div>
+                        <?php if (!empty($wappress_r2_status['ready']) && !empty($wappress_r2_status['needs_migration'])) : ?>
+                        <div class="mt-6 bg-amber-50 border border-amber-200 rounded-lg p-4">
+                            <p class="text-xs text-amber-800 leading-relaxed">
+                                <span class="font-bold">Cloudflare R2 Migration Ready:</span>
+                                Bucket <code class="bg-amber-100 px-1 rounded"><?php echo esc_html($wappress_r2_status['bucket']); ?></code> is configured. Click <strong>Push to Live</strong> to upload all existing images to R2 first before switching your Worker — URLs stay unchanged with zero image loss.
+                            </p>
+                        </div>
+                        <?php endif; ?>
                     </section>
 
                     <section class="bg-white rounded-2xl overflow-hidden shadow-sm border border-slate-200">
@@ -142,6 +160,23 @@ $wappress_current_user_label = ($wappress_current_user instanceof WP_User && $wa
                                             <td class="py-3 font-semibold text-slate-500">Cloudflare Worker Name</td>
                                             <td class="py-3 text-slate-700"><?php echo esc_html($wappress_project !== '' ? $wappress_project : '-'); ?></td>
                                         </tr>
+                                        <?php if (!empty($wappress_r2_status['enabled'])) : ?>
+                                        <tr class="border-b border-slate-100">
+                                            <td class="py-3 font-semibold text-slate-500">Image Storage (R2)</td>
+                                            <td class="py-3 text-slate-700">
+                                                <?php if ($wappress_r2_status['bucket'] !== '') : ?>
+                                                    <span class="font-mono text-xs"><?php echo esc_html($wappress_r2_status['bucket']); ?></span>
+                                                    <?php if (!empty($wappress_r2_status['needs_migration'])) : ?>
+                                                        <span class="ml-2 text-xs px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-semibold">Pending Migration</span>
+                                                    <?php else : ?>
+                                                        <span class="ml-2 text-xs px-2 py-0.5 rounded bg-sky-100 text-sky-700 font-semibold"><?php echo esc_html((string) $wappress_r2_status['synced_count']); ?> image(s) synced</span>
+                                                    <?php endif; ?>
+                                                <?php else : ?>
+                                                    <span class="text-amber-700 text-xs font-semibold">Enabled — bucket not set</span>
+                                                <?php endif; ?>
+                                            </td>
+                                        </tr>
+                                        <?php endif; ?>
                                         <?php
                                         $wappress_ml_summary = WapPress::get_instance()->multilingual()->get_status_summary();
                                         if ($wappress_ml_summary['key'] !== 'none') :

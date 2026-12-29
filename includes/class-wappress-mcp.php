@@ -481,7 +481,7 @@ class WapPress_MCP {
             'serverInfo'      => [
                 'name'    => 'wappress',
                 'title'   => 'WapPress WordPress Static Exporter & Cloudflare Workers Deployer',
-                'version' => defined('WAPPRESS_VERSION') ? WAPPRESS_VERSION : '0.3.0',
+                'version' => defined('WAPPRESS_VERSION') ? WAPPRESS_VERSION : '0.4.0',
             ],
             'instructions'    => 'Use WapPress MCP tools to inspect WordPress static export status, read or update optimization/SEO/routing settings, export static HTML, deploy to Cloudflare Workers Static Assets, inspect deployment logs, manage custom domains, and test Static Forms delivery. API secrets (Cloudflare API token, email provider API keys, Turnstile secret) are redacted and managed only inside WordPress Admin.',
         ];
@@ -667,6 +667,11 @@ class WapPress_MCP {
                         'forms_success_message'    => ['type' => 'string', 'description' => 'Message shown after successful form submission.'],
                         'forms_error_message'      => ['type' => 'string', 'description' => 'Message shown if form submission fails.'],
                         'forms_turnstile_site_key' => ['type' => 'string', 'description' => 'Optional Cloudflare Turnstile public site key.'],
+                        'r2_enabled'               => ['type' => 'boolean', 'description' => 'Separate and offload all exported image assets to Cloudflare R2 while keeping original URLs unchanged.'],
+                        'r2_bucket'                => ['type' => 'string', 'description' => 'Cloudflare R2 bucket name (lowercase letters, numbers, and hyphens).'],
+                        'r2_auth_mode'             => ['type' => 'string', 'enum' => ['api_token', 's3_keys'], 'description' => 'Authentication mode for uploading images to R2 (api_token or s3_keys).'],
+                        'r2_key_prefix'            => ['type' => 'string', 'description' => 'Optional key prefix inside the R2 bucket (useful when sharing one bucket across multiple sites).'],
+                        'r2_include_all_uploads'   => ['type' => 'boolean', 'description' => 'Also upload all image files from wp-content/uploads/ to R2 so unlinked or dynamically loaded images are preserved.'],
                     ],
                 ],
                 'annotations' => [
@@ -720,7 +725,8 @@ class WapPress_MCP {
                     'type'                 => 'object',
                     'additionalProperties' => false,
                     'properties'           => [
-                        'skip_export' => ['type' => 'boolean', 'description' => 'If true, skip static HTML export and deploy files currently in the export directory directly to Cloudflare. Defaults to false.'],
+                        'skip_export'   => ['type' => 'boolean', 'description' => 'If true, skip static HTML export and deploy files currently in the export directory directly to Cloudflare. Automatically ignored if R2 requires initial full migration. Defaults to false.'],
+                        'force_r2_sync' => ['type' => 'boolean', 'description' => 'If true and Cloudflare R2 is enabled, bypass local SHA-256 deduplication cache and re-upload all images to R2. Defaults to false.'],
                     ],
                 ],
                 'annotations' => [
@@ -851,6 +857,8 @@ class WapPress_MCP {
     private function tool_get_status() {
         $cf            = $this->plugin->cloudflare();
         $ml            = $this->plugin->multilingual();
+        $ml_summary    = $ml->get_status_summary();
+        $r2            = $this->plugin->r2();
         $export_dir    = $this->plugin->get_export_dir();
         $account_id    = (string) get_option('wappress_cloudflare_account_id', '');
         $project_name  = (string) get_option('wappress_cloudflare_project', '');
@@ -875,7 +883,7 @@ class WapPress_MCP {
         }
 
         return [
-            'plugin_version'       => defined('WAPPRESS_VERSION') ? WAPPRESS_VERSION : '0.3.0',
+            'plugin_version'       => defined('WAPPRESS_VERSION') ? WAPPRESS_VERSION : '0.4.0',
             'wordpress_site_url'   => home_url('/'),
             'wordpress_version'    => get_bloginfo('version'),
             'php_version'          => PHP_VERSION,
@@ -900,10 +908,12 @@ class WapPress_MCP {
                 'noindex_workers_dev' => (bool) get_option('wappress_noindex_workers_dev', 1),
                 'cache_headers'       => (bool) get_option('wappress_cache_headers_enabled', 1),
                 'static_forms'        => (bool) get_option('wappress_forms_enabled', 0),
+                'r2_image_offload'    => $r2->is_enabled(),
                 'multilingual_active' => $ml->is_active(),
-                'multilingual_plugin' => $ml->is_active() ? $ml->get_plugin_label() : null,
-                'multilingual_langs'  => $ml->is_active() ? $ml->get_languages() : [],
+                'multilingual_plugin' => $ml->is_active() ? $ml_summary['label'] : null,
+                'multilingual_langs'  => $ml->is_active() ? $ml_summary['languages'] : [],
             ],
+            'r2'                   => $r2->get_status_summary(),
             'deploy_state'         => is_array($deploy_state) ? $deploy_state : ['status' => 'idle', 'message' => '', 'updated_at' => 0],
         ];
     }
@@ -953,9 +963,10 @@ class WapPress_MCP {
                 'forms_subject'                  => (string) get_option('wappress_forms_subject', 'New Form Submission'),
                 'forms_success_message'          => (string) get_option('wappress_forms_success_message', 'Thank you! Your message has been sent.'),
                 'forms_error_message'            => (string) get_option('wappress_forms_error_message', 'Sorry, something went wrong. Please try again.'),
-                'forms_turnstile_site_key'       => (string) get_option('wappress_forms_turnstile_site_key', ''),
+                'forms_turnstile_site_key'          => (string) get_option('wappress_forms_turnstile_site_key', ''),
                 'forms_turnstile_secret_configured' => trim((string) get_option('wappress_forms_turnstile_secret', '')) !== '',
             ],
+            'r2'           => $this->plugin->r2()->get_status_summary(),
         ];
     }
 
@@ -983,6 +994,8 @@ class WapPress_MCP {
             'cache_headers_enabled'  => 'wappress_cache_headers_enabled',
             'external_cache_enabled' => 'wappress_external_cache_enabled',
             'forms_enabled'          => 'wappress_forms_enabled',
+            'r2_enabled'             => 'wappress_r2_enabled',
+            'r2_include_all_uploads' => 'wappress_r2_include_all_uploads',
         ];
 
         $updated = [];
@@ -1080,6 +1093,31 @@ class WapPress_MCP {
                 update_option($option_name, $val);
                 $updated[$arg_key] = $val;
             }
+        }
+
+        if (array_key_exists('r2_bucket', $args)) {
+            $r2     = $this->plugin->r2();
+            $bucket = $r2->normalize_bucket_name((string) $args['r2_bucket']);
+            if ($bucket !== '' && !$r2->is_valid_bucket_name($bucket)) {
+                throw new InvalidArgumentException('r2_bucket must be 3-63 lowercase letters, numbers, or hyphens.');
+            }
+            update_option('wappress_r2_bucket', $bucket);
+            $updated['r2_bucket'] = $bucket;
+        }
+
+        if (array_key_exists('r2_auth_mode', $args)) {
+            $mode = sanitize_text_field((string) $args['r2_auth_mode']);
+            if (!in_array($mode, ['api_token', 's3_keys'], true)) {
+                throw new InvalidArgumentException('r2_auth_mode must be "api_token" or "s3_keys".');
+            }
+            update_option('wappress_r2_auth_mode', $mode);
+            $updated['r2_auth_mode'] = $mode;
+        }
+
+        if (array_key_exists('r2_key_prefix', $args)) {
+            $prefix = $this->plugin->r2()->normalize_key_prefix((string) $args['r2_key_prefix']);
+            update_option('wappress_r2_key_prefix', $prefix);
+            $updated['r2_key_prefix'] = $prefix;
         }
 
         if (empty($updated)) {
@@ -1202,7 +1240,14 @@ class WapPress_MCP {
      * @throws Exception On export/deploy failure.
      */
     private function tool_deploy(array $args) {
-        $skip_export = !empty($args['skip_export']);
+        $skip_export   = !empty($args['skip_export']);
+        $force_r2_sync = !empty($args['force_r2_sync']);
+        $r2            = $this->plugin->r2();
+
+        // Safety guard: never skip static export if R2 needs its initial full image migration.
+        if ($skip_export && $r2->needs_initial_migration()) {
+            $skip_export = false;
+        }
 
         $this->prepare_long_running_execution();
         $this->plugin->clear_deploy_logs();
@@ -1227,7 +1272,7 @@ class WapPress_MCP {
                 $this->plugin->optimizer()->export_headers_file();
             }
 
-            $this->plugin->cloudflare()->deploy($export_dir);
+            $this->plugin->cloudflare()->deploy($export_dir, ['force_r2_sync' => $force_r2_sync]);
             $this->plugin->add_deploy_log('success', 'Deployment completed successfully via MCP!');
 
             $cf          = $this->plugin->cloudflare();
@@ -1245,9 +1290,11 @@ class WapPress_MCP {
             return [
                 'status'              => 'completed',
                 'skip_export'         => $skip_export,
+                'force_r2_sync'       => $force_r2_sync,
                 'live_url'            => $live_url,
                 'preview_url'         => $preview_url,
                 'noindex_workers_dev' => (bool) get_option('wappress_noindex_workers_dev', 1),
+                'r2'                  => $r2->get_status_summary(),
                 'log_count'           => is_array($logs) ? count($logs) : 0,
                 'logs'                => is_array($logs) ? array_slice($logs, -30) : [],
             ];
